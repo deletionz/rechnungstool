@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "partials/settings_fields.html" import field with context %}
+{% block title %}{{ accessory.name }} – Rechnungstool{% endblock %}
+{% block content %}
+<h1>{{ accessory.name }}</h1>
+<section class="card">
+  <p>Bestand: <strong>{{ accessory.stock }}</strong> (Mindestbestand {{ accessory.min_stock }})
+    {% if accessory.stock < accessory.min_stock %}<span class="error" role="status">Unter Mindestbestand</span>{% endif %}</p>
+  <p class="hint">Einkaufspreis: {{ format_eur(accessory.unit_cost) }} je Stück</p>
+  <a href="/zubehoer/{{ accessory.id }}/bearbeiten">Bearbeiten</a>
+  <a href="/zubehoer/{{ accessory.id }}/loeschen">Löschen</a>
+  <a href="/zubehoer">Zurück zur Liste</a>
+</section>
+<section class="card">
+  <h2>Wareneingang / Korrektur</h2>
+  <form method="post" action="/zubehoer/{{ accessory.id }}/buchung">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ field("quantity", "Menge (+ Zugang, − Abgang)", inputmode="numeric", required=true) }}
+    {{ field("reason", "Grund (z. B. Wareneingang, Korrektur)", required=true) }}
+    <button type="submit" class="primary">Buchen</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Buchungen</h2>
+  {% if movements %}
+  <ul class="list">
+    {% for m in movements %}
+    <li>
+      <span class="hint">{{ m.created_at.strftime("%d.%m.%Y %H:%M") }}</span>
+      <strong>{{ "%+d"|format(m.quantity) }}</strong>
+      <span>{{ m.reason }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hint">Noch keine Buchungen.</p>
+  {% endif %}
+</section>
+{% endblock %}

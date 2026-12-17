@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Zubehör – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Zubehör und Lager</h1>
+<section class="card">
+  <a href="/zubehoer/neu" class="button primary">Neues Zubehör</a>
+</section>
+<section class="card">
+  {% if accessories %}
+  <ul class="list">
+    {% for a in accessories %}
+    <li>
+      <a href="/zubehoer/{{ a.id }}"><strong>{{ a.name }}</strong></a>
+      <span>Bestand: {{ a.stock }} (Minimum {{ a.min_stock }})</span>
+      <span class="hint">{{ format_eur(a.unit_cost) }} je Stück</span>
+      {% if a.stock < a.min_stock %}<span class="error" role="status">Unter Mindestbestand</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hint">Noch kein Zubehör angelegt.</p>
+  {% endif %}
+</section>
+{% endblock %}
