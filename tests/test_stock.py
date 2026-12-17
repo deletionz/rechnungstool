@@ -2,7 +2,15 @@ from datetime import datetime
 from decimal import Decimal
 
 from app.db import SessionLocal
-from app.models import Accessory, Article, ArticleAccessory, Invoice, InvoiceLine, StockMovement
+from app.models import (
+    Accessory,
+    Article,
+    ArticleAccessory,
+    Invoice,
+    InvoiceLine,
+    StockMovement,
+    allow_finalize,
+)
 from app.stock import book, book_invoice, low_stock
 
 NOW = datetime(2026, 12, 17, 10, 0)
@@ -17,7 +25,8 @@ def _accessory(db, name="Magnet 6x2", stock=0, min_stock=0, unit_cost="0.08") ->
 
 def _invoice_with_line(db, accessories, quantity=3, kind="print", number="2026-001",
                        finalize=True) -> Invoice:
-    # Lines can only be added while the invoice is a draft (finalize guard), so open it last.
+    # Lines can only be added while the invoice is a draft (finalize guard), so open it last,
+    # through the sanctioned path (`allow_finalize`) the finalize code uses.
     inv = Invoice(kind="invoice", status="draft")
     db.add(inv)
     db.flush()
@@ -29,9 +38,15 @@ def _invoice_with_line(db, accessories, quantity=3, kind="print", number="2026-0
         )  # fmt: skip
     )
     if finalize:
-        inv.status, inv.number = "open", number
+        _open(db, inv, number)
     db.commit()
     return inv
+
+
+def _open(db, inv, number="2026-001") -> None:
+    with allow_finalize(db):
+        inv.status, inv.number = "open", number
+        db.commit()
 
 
 def test_manual_booking_changes_stock(client):
@@ -97,8 +112,7 @@ def test_book_invoice_skips_lines_without_accessories_and_missing_accessories(cl
                 ]},
             )  # fmt: skip
         )
-        inv.status, inv.number = "open", "2026-001"
-        db.commit()
+        _open(db, inv)
         book_invoice(db, inv, -1, NOW)
         db.commit()
         assert acc.stock == 3

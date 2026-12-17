@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -248,6 +250,24 @@ def _changed_keys(obj: object) -> set[str]:
     }  # fmt: skip
 
 
+ALLOW_FINALIZE = "allow_finalize"
+
+
+@contextmanager
+def allow_finalize(session: Session) -> Iterator[None]:
+    """Sanction leaving the draft state (or inserting a non-draft invoice) for this block.
+
+    Only the finalize path (number, snapshots, PDF) and later the cancellation use it; any other
+    ORM code that tries to make an invoice non-draft is refused by the flush guard.
+    """
+    previous = session.info.get(ALLOW_FINALIZE, False)
+    session.info[ALLOW_FINALIZE] = True
+    try:
+        yield
+    finally:
+        session.info[ALLOW_FINALIZE] = previous
+
+
 def _old_value(obj: object, key: str) -> object:
     history = orm_attributes.instance_state(obj).attrs[key].history
     return history.deleted[0] if history.deleted else getattr(obj, key)
@@ -276,9 +296,12 @@ def _protect_finalized_invoices(session: Session, flush_context, instances) -> N
             invoices.append((obj, None))
         elif isinstance(obj, InvoiceLine):
             line_invoice_ids.update({obj.invoice_id, _old_value(obj, "invoice_id")})
+    sanctioned = bool(session.info.get(ALLOW_FINALIZE))
     for obj in session.new:
         if isinstance(obj, InvoiceLine):
             line_invoice_ids.add(obj.invoice_id)
+        elif isinstance(obj, Invoice) and obj.status != "draft" and not sanctioned:
+            raise ImmutableInvoiceError("Rechnungen entstehen nur als Entwurf und per Finalisieren")
     ids = {inv.id for inv, _ in invoices if inv.id is not None} | line_invoice_ids
     ids.discard(None)
     if not ids:
@@ -297,6 +320,8 @@ def _protect_finalized_invoices(session: Session, flush_context, instances) -> N
 
     for inv, keys in invoices:
         if not is_final(inv.id):
+            if keys is not None and inv.status != "draft" and not sanctioned:
+                raise ImmutableInvoiceError("Entwürfe werden nur über „Finalisieren“ zur Rechnung")
             continue
         if keys is None:
             raise ImmutableInvoiceError("Finalisierte Rechnungen können nicht gelöscht werden")

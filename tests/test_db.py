@@ -28,6 +28,7 @@ def test_pragmas(tmp_path):
     with engine.connect() as c:
         assert c.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
         assert c.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+        assert c.exec_driver_sql("PRAGMA busy_timeout").scalar() == 30000
 
 
 def test_invoice_number_unique(tmp_path):
@@ -37,7 +38,9 @@ def test_invoice_number_unique(tmp_path):
     db_path = tmp_path / "u.sqlite3"
     run_migrations(db_path)
     init_engine(db_path)
-    with SessionLocal() as s:
+    from app.models import allow_finalize
+
+    with SessionLocal() as s, allow_finalize(s):
         s.add(Invoice(kind="invoice", status="open", number="2026-001", year=2026, seq=1,
                       payment_days=14, shipping_name="", shipping_amount=Decimal("0")))
         s.commit()

@@ -22,6 +22,7 @@ from app.models import (
     InvoiceLine,
     LocalFilament,
     ShippingMethod,
+    allow_finalize,
 )
 
 D = Decimal
@@ -305,7 +306,7 @@ def test_delete_draft(auth_client):
 
 
 def test_finalized_invoice_is_not_editable_here(auth_client):
-    with SessionLocal() as db:
+    with SessionLocal() as db, allow_finalize(db):  # sanctioned like finalizing
         inv = Invoice(status="open", number="2026-001", year=2026, seq=1)
         db.add(inv)
         db.commit()
@@ -423,7 +424,8 @@ def test_line_update_on_missing_or_final_gives_error_partial(auth_client):
     with SessionLocal() as db:
         line = add_free_line(db, db.get(Invoice, iid), "X", "Stück", 1, D("1"))
         lid = line.id
-        db.get(Invoice, iid).status = "open"
-        db.commit()
+        with allow_finalize(db):
+            db.get(Invoice, iid).status = "open"
+            db.commit()
     r = auth_client.post(f"/rechnungen/{iid}/positionen/{lid}", data={"description": "X", "quantity": "1"})
     assert r.status_code == 409 and "kein Entwurf" in r.text

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
@@ -45,6 +46,8 @@ log = logging.getLogger(__name__)
 
 # Ids are bounded so absurd values give 422 instead of an SQLite overflow.
 Id = Annotated[int, PathParam(ge=1, le=2_147_483_647)]
+MSG_DB_BUSY = ("Die Datenbank ist gerade beschäftigt – bitte Seite neu laden und prüfen, "
+               "ob die Rechnung bereits finalisiert wurde.")  # fmt: skip
 STATUS_LABELS = {"open": "offen", "paid": "bezahlt", "cancelled": "storniert", "closed": "abgeschlossen"}
 _CENT = Decimal("0.01")
 MAX_PAYMENT_DAYS = 3650
@@ -200,6 +203,12 @@ def invoice_finalize(
     except InvoiceError as exc:
         invoice = _get_invoice(db, invoice_id)
         return _confirm_page(request, user, db, invoice, error=str(exc), status_code=422)
+    except OperationalError as exc:
+        if "database is locked" not in str(exc):
+            raise
+        log.warning("Finalisieren von Rechnung %s: Datenbank gesperrt", invoice_id)
+        invoice = _get_invoice(db, invoice_id)
+        return _confirm_page(request, user, db, invoice, status_code=503, error=MSG_DB_BUSY)
     except Exception:
         log.exception("Finalisieren von Rechnung %s fehlgeschlagen", invoice_id)
         invoice = _get_invoice(db, invoice_id)

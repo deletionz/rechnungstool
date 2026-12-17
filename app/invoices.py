@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import lock_for_write
@@ -27,6 +28,7 @@ from app.models import (
     Invoice,
     InvoiceLine,
     ShippingMethod,
+    allow_finalize,
 )
 from app.numbering import allocate_number
 from app.pdf import InvoiceDocument, document_from_invoice, render_invoice_pdf, store_pdf
@@ -326,20 +328,8 @@ def _bom_snapshot(db: Session, line: InvoiceLine) -> list[dict]:
     ]
 
 
-def _set_aside_orphan(path: Path) -> None:
-    """Rename a leftover file of a number that was never committed (e.g. crash before commit).
-
-    Only called under the write lock for a freshly allocated number, so no finalized invoice
-    can refer to the file; it is kept (renamed) instead of deleted, just in case.
-    """
-    if path.exists():
-        orphan = path.with_name(f"{path.name}.orphan-{datetime.now():%Y%m%d%H%M%S%f}")
-        path.rename(orphan)
-        log.warning("Verwaiste Datei %s nach %s verschoben", path.name, orphan.name)
-
-
-def _copy_logo(data_dir: Path, settings: AppSettings, number: str, written: list[Path]) -> Path | None:
-    """Copy the current logo to `invoices/assets/{number}-logo.<ext>`; None without logo."""
+def _current_logo(data_dir: Path, settings: AppSettings, number: str) -> Path | None:
+    """The uploaded logo file, or None (no logo or file missing)."""
     name = settings.logo_filename
     if not name:
         return None
@@ -347,14 +337,35 @@ def _copy_logo(data_dir: Path, settings: AppSettings, number: str, written: list
     if Path(name).name != name or not source.is_file():
         log.warning("Logo-Datei fehlt, Rechnung %s wird ohne Logo erstellt", number)
         return None
-    target = data_dir / "invoices" / "assets" / f"{number}-logo{source.suffix.lower()}"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _set_aside_orphan(target)
-    data = source.read_bytes()
-    with open(target, "xb") as f:
-        written.append(target)
+    return source
+
+
+def _logo_target(data_dir: Path, number: str, source: Path) -> Path:
+    return data_dir / "invoices" / "assets" / f"{number}-logo{source.suffix.lower()}"
+
+
+def _ensure_no_files_for(data_dir: Path, number: str) -> None:
+    """Refuse a number whose PDF or logo copy already exists: the data is behind the files.
+
+    Happens only if the database lost finalized invoices (e.g. an old backup was restored) or
+    after a crash between writing and committing. Existing files are never touched; the user
+    has to check the data instead of silently reusing a number that may have been sent.
+    """
+    pdf = data_dir / "invoices" / f"{number}.pdf"
+    assets = data_dir / "invoices" / "assets"
+    if pdf.exists() or (assets.is_dir() and any(assets.glob(f"{number}-logo.*"))):
+        raise InvoiceError(
+            f"Datei für Nummer {number} existiert bereits – Datenbestand prüfen (Backup?)"
+        )
+
+
+def _write_new(path: Path, data: bytes, written: list[Path]) -> None:
+    """Create `path` exclusively; remember it for cleanup, remove it if writing fails."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "xb")
+    written.append(path)
+    with f:
         f.write(data)
-    return target
 
 
 def finalize_invoice(
@@ -373,7 +384,9 @@ def finalize_invoice(
     then sees the finalized status (`AlreadyFinalized`). Freezes dates, number, line prices with
     their calculation, shipping, total, company/customer snapshots and logo; renders and stores
     the PDF; books the accessories; sets status "open". On any error everything is rolled back
-    and files written so far are removed. Pending changes of the session are flushed into (and
+    and files written so far are removed. Files are written only after a successful render, and
+    never over existing ones: a number already taken in the DB or on disk raises `InvoiceError`
+    ("Datenbestand prüfen"). Pending changes of the session are flushed into (and
     committed or rolled back with) this transaction.
     """
     data_dir = Path(data_dir)
@@ -418,20 +431,31 @@ def finalize_invoice(
             line.calc_snapshot = snapshot
         invoice.total = totals.total
         settings = get_settings(db)
-        logo = _copy_logo(data_dir, settings, number, written)
+        logo_source = _current_logo(data_dir, settings, number)
+        logo_bytes = logo_source.read_bytes() if logo_source else None
+        logo_target = _logo_target(data_dir, number, logo_source) if logo_source else None
         invoice.company_snapshot = build_company_snapshot(
-            settings, logo.relative_to(data_dir).as_posix() if logo else None
+            settings, logo_target.relative_to(data_dir).as_posix() if logo_target else None
         )
         invoice.customer_snapshot = build_customer_snapshot(customer)
-        db.flush()  # constraint errors surface before the PDF is written
+        try:  # the unique number is checked by the database before any file is looked at
+            db.flush()
+        except IntegrityError as exc:  # counter behind the invoices (e.g. restored backup)
+            raise InvoiceError(
+                f"Nummer {number} ist bereits vergeben – Datenbestand prüfen (Backup?)"
+            ) from exc
+        _ensure_no_files_for(data_dir, number)
 
-        pdf = render(document_from_invoice(invoice), logo)
-        _set_aside_orphan(data_dir / "invoices" / f"{number}.pdf")
+        pdf = render(document_from_invoice(invoice), logo_source)
+        # Files only after a successful render; both are created exclusively (never overwritten).
         invoice.pdf_filename = store_pdf(data_dir, number, pdf)
         written.append(data_dir / "invoices" / invoice.pdf_filename)
+        if logo_target is not None:
+            _write_new(logo_target, logo_bytes, written)
         book_invoice(db, invoice, -1, now)
         invoice.status = "open"  # last: later flushes of this transaction would be refused
-        db.commit()
+        with allow_finalize(db):
+            db.commit()
     except BaseException:
         db.rollback()
         for path in written:

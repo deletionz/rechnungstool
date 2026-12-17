@@ -24,6 +24,7 @@ from app.models import (
     Customer,
     ImmutableInvoiceError,
     Invoice,
+    allow_finalize,
     InvoiceLine,
     LocalFilament,
     NumberCounter,
@@ -327,20 +328,56 @@ def test_logo_copied_into_snapshot(db, tmp_path):
     rel = result.company_snapshot["logo_path"]
     assert rel == "invoices/assets/2026-001-logo.png"
     assert (tmp_path / rel).read_bytes() == b"\x89PNG-logo"
-    assert render.calls[0][1] == tmp_path / rel
+    assert render.calls[0][1] == tmp_path / "uploads" / "logo.png"  # same bytes as the copy
     # replacing the logo later does not change the frozen copy
     (tmp_path / "uploads" / "logo.png").write_bytes(b"\x89PNG-new")
     assert (tmp_path / rel).read_bytes() == b"\x89PNG-logo"
 
 
-def test_orphan_pdf_from_crash_does_not_block_number(db, tmp_path):
-    folder = tmp_path / "invoices"
-    folder.mkdir()
-    (folder / "2026-001.pdf").write_bytes(b"orphan")
-    result = _finalize(db, _draft(db), tmp_path)
-    assert result.number == "2026-001"
-    assert (folder / "2026-001.pdf").read_bytes() == FAKE_PDF
-    assert [p.read_bytes() for p in folder.glob("2026-001.pdf.orphan-*")] == [b"orphan"]
+def test_no_logo_file_written_when_render_fails(db, tmp_path):
+    _set_logo(db, tmp_path)
+    with pytest.raises(RuntimeError):
+        _finalize(db, _draft(db), tmp_path, render=failing_render)
+    assert not (tmp_path / "invoices").exists()
+
+
+def _snapshot_files(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def test_counter_reset_does_not_reissue_number(db, tmp_path):
+    """DB counter behind the invoices (e.g. restored settings): refuse, touch nothing."""
+    _set_logo(db, tmp_path)
+    first = _finalize(db, _draft(db), tmp_path)
+    files_before = _snapshot_files(tmp_path / "invoices")
+    db.get(NumberCounter, 2026).last_seq = 0
+    db.commit()
+    other = _draft(db)
+    with pytest.raises(InvoiceError, match="2026-001.*Datenbestand prüfen"):
+        _finalize(db, other, tmp_path)
+    assert _snapshot_files(tmp_path / "invoices") == files_before
+    with SessionLocal() as s:
+        assert s.get(NumberCounter, 2026).last_seq == 0
+        assert s.get(Invoice, other.id).status == "draft"
+        kept = s.get(Invoice, first.id)
+        assert (kept.number, kept.company_snapshot) == ("2026-001", first.company_snapshot)
+    assert (tmp_path / first.company_snapshot["logo_path"]).read_bytes() == b"\x89PNG-logo"
+
+
+@pytest.mark.parametrize("existing", ["2026-001.pdf", "assets/2026-001-logo.svg"])
+def test_existing_file_without_invoice_row_blocks_number(db, tmp_path, existing):
+    """Files from invoices the DB does not know (older backup restored): refuse, keep files."""
+    path = tmp_path / "invoices" / existing
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"sent long ago")
+    inv = _draft(db)
+    with pytest.raises(InvoiceError, match="Datei für Nummer 2026-001 existiert bereits"):
+        _finalize(db, inv, tmp_path)
+    assert path.read_bytes() == b"sent long ago"
+    assert _snapshot_files(tmp_path / "invoices") == {existing: b"sent long ago"}
+    with SessionLocal() as s:
+        assert s.get(NumberCounter, 2026) is None
+        assert s.get(Invoice, inv.id).status == "draft"
 
 
 @pytest.mark.requires_weasyprint
@@ -467,6 +504,33 @@ def test_bulk_changes_on_invoices_rejected(db, final):
         assert len(_lines(other, final.id)) == 2
 
 
+def test_draft_cannot_leave_draft_state_outside_finalize(db):
+    inv = _draft(db)
+    inv.status = "open"
+    with pytest.raises(ImmutableInvoiceError, match="Finalisieren"):
+        db.flush()
+    db.rollback()
+    db.add(Invoice(kind="invoice", status="open", number="2026-050", year=2026, seq=50))
+    with pytest.raises(ImmutableInvoiceError):
+        db.flush()
+    db.rollback()
+    with SessionLocal() as s:
+        assert {x.status for x in s.scalars(select(Invoice))} == {"draft"}
+
+
+def test_allow_finalize_sanctions_the_transition(db):
+    inv = _draft(db)
+    with allow_finalize(db):
+        inv.status = "open"
+        db.commit()
+    assert "allow_finalize" not in db.info or db.info["allow_finalize"] is False
+    inv2 = _draft(db)
+    inv2.status = "open"  # flag is gone again
+    with pytest.raises(ImmutableInvoiceError):
+        db.flush()
+    db.rollback()
+
+
 def test_drafts_stay_editable(db):
     inv = _draft(db)
     line = _lines(db, inv.id)[1]
@@ -556,3 +620,20 @@ def test_route_finalize_requires_csrf(web):
     assert r.status_code in (400, 403)
     with SessionLocal() as db:
         assert db.get(Invoice, iid).status == "draft"
+
+
+def test_route_database_busy_gives_clear_message(web, monkeypatch):
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    import app.routes.invoices as routes
+
+    def locked(*args, **kwargs):
+        raise OperationalError("BEGIN IMMEDIATE", None, sqlite3.OperationalError("database is locked"))
+
+    monkeypatch.setattr(routes, "finalize_invoice", locked)
+    client, iid = web
+    r = client.post(f"/rechnungen/{iid}/finalisieren")
+    assert r.status_code == 503
+    assert "Datenbank ist gerade beschäftigt" in r.text and "nichts gespeichert" not in r.text

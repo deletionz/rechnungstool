@@ -41,11 +41,15 @@ SessionLocal = sessionmaker(autoflush=False, expire_on_commit=False)
 # reads never hold a snapshot that could later fail to upgrade to a write lock. A transaction
 # can instead take SQLite's write lock up front with BEGIN IMMEDIATE (see `lock_for_write`).
 _PENDING_BEGIN = "rt_pending_begin"
+BUSY_TIMEOUT_SECONDS = 30
 _READ_PREFIXES = ("SELECT", "PRAGMA")
 
 
 def init_engine(db_path: Path) -> Engine:
-    engine = create_engine(f"sqlite:///{Path(db_path).as_posix()}")
+    # Busy timeout: a writer waits up to 30 s for the lock (finalizing renders a PDF under it).
+    engine = create_engine(
+        f"sqlite:///{Path(db_path).as_posix()}", connect_args={"timeout": BUSY_TIMEOUT_SECONDS}
+    )
 
     @event.listens_for(engine, "connect")
     def _pragmas(dbapi_conn, _record) -> None:
