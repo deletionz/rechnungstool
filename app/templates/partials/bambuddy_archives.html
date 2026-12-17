@@ -15,17 +15,14 @@
     <strong>{{ t.name }}</strong>
     <span class="hint">{% if t.grams %}{{ t.grams }} g{% endif %}{% if t.grams and t.duration %} · {% endif %}{{ t.duration }}</span>
   </div>
-  <form method="{{ 'post' if invoice else 'get' }}"
-        action="{{ '/rechnungen/' ~ invoice.id ~ '/bambuddy/' ~ t.id if invoice else '/bambuddy/import/' ~ t.id }}">
-    {% if invoice %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
-    <input type="hidden" name="name" value="{{ t.name }}">
-    <input type="hidden" name="grams" value="{{ t.grams }}">
-    <input type="hidden" name="print_minutes" value="{{ t.minutes }}">
-    <input type="hidden" name="content_hash" value="{{ t.content_hash }}">
-    <input type="hidden" name="filament_type" value="{{ t.filament_type }}">
-    <input type="hidden" name="filament_color" value="{{ t.filament_color }}">
-    <button type="submit" class="primary">{{ "Zur Rechnung hinzufügen" if invoice else "Als Produkt übernehmen" }}</button>
+  {% if invoice %}
+  <form method="post" action="/rechnungen/{{ invoice.id }}/bambuddy/{{ t.id }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary">Zur Rechnung hinzufügen</button>
   </form>
+  {% else %}
+  <a class="button primary" href="/bambuddy/import/{{ t.id }}">Als Produkt übernehmen</a>
+  {% endif %}
 </li>
 {% endfor %}
 {% if more %}

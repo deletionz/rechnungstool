@@ -197,8 +197,13 @@ def _check_bambuddy_form(url_raw: str, key_raw: str) -> tuple[str, str, dict[str
         except ValueError as exc:
             errors["bambuddy_url"] = str(exc)
     key = key_raw.strip()
-    if key and (len(key) > MAX_KEY_LENGTH or any(c.isspace() or ord(c) < 32 for c in key)):
-        errors["bambuddy_api_key"] = "Bitte den Key ohne Leerzeichen und Zeilenumbrüche einfügen."
+    if key and (
+        len(key) > MAX_KEY_LENGTH or not key.isascii() or not key.isprintable() or " " in key
+    ):  # HTTP header values must be plain ASCII
+        errors["bambuddy_api_key"] = (
+            "Bitte den Key unverändert einfügen (nur Buchstaben, Ziffern und Zeichen ohne "
+            "Leerzeichen, keine Umlaute)."
+        )
     return url, key, errors
 
 

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.bambuddy import CatalogFilament
+from app.bambuddy import BambuddyError, CatalogFilament
 from app.models import Accessory, Article, ArticleAccessory, LocalFilament
 from app.pricing import CalcParams, PriceResult, PrintJob, RoundingMode, calculate
 from app.settings_service import calc_params_from_settings, get_settings
@@ -89,7 +89,10 @@ def list_filaments(
         return local, None
     try:
         catalog = _catalog(client)
-    except Exception:  # BambuddyError, or anything unexpected: the local list always works
+    except BambuddyError:
+        return local, BAMBUDDY_DOWN_HINT
+    except Exception:  # unexpected: the local list must keep working, but leave a trace
+        log.exception("Bambuddy-Filamentliste: unerwarteter Fehler")
         return local, BAMBUDDY_DOWN_HINT
     remote = [
         FilamentOption("bambuddy", str(c.id), _catalog_name(c), c.cost_per_kg, c.type or None)
@@ -118,6 +121,24 @@ def match_filament(
     return None
 
 
+def _store_fallback(article: Article, name: str, price: Decimal) -> None:
+    """Remember the current name/price on the article, touching it only if they changed."""
+    if article.filament_price_per_kg != price:
+        article.filament_price_per_kg = price
+    if article.filament_name != name:
+        article.filament_name = name
+
+
+def commit_fallbacks(db: Session) -> None:
+    """Persist refreshed fallback prices after a page priced articles (no-op if none changed).
+
+    Without this a read-only page would show the live Bambuddy price while the database still
+    holds the old one, and a later finalize with Bambuddy down would freeze the stale price.
+    """
+    if db.dirty:
+        db.commit()
+
+
 def resolve_filament_price(db: Session, article: Article, client: "BambuddyClient | None") -> Decimal:
     """Current price per kg; updates the article's stored fallback price.
 
@@ -130,19 +151,19 @@ def resolve_filament_price(db: Session, article: Article, client: "BambuddyClien
         except ValueError:
             fil = None
         if fil is not None:
-            article.filament_price_per_kg = fil.price_per_kg
-            article.filament_name = fil.name
+            _store_fallback(article, fil.name, fil.price_per_kg)
             return fil.price_per_kg
     if article.filament_source == "bambuddy" and article.filament_ref and client is not None:
         try:
             catalog = _catalog(client)
-        except Exception:  # whatever goes wrong with Bambuddy, pricing falls back and goes on
-            log.warning("Bambuddy-Filamentkatalog nicht verfügbar, Rückfallpreis wird verwendet")
+        except BambuddyError:  # already logged by the client; the stored price applies
+            catalog = []
+        except Exception:  # unexpected: pricing still falls back and goes on, with a trace
+            log.exception("Bambuddy-Filamentkatalog: unerwarteter Fehler, Rückfallpreis gilt")
             catalog = []
         for item in catalog:
             if str(item.id) == article.filament_ref:
-                article.filament_price_per_kg = item.cost_per_kg
-                article.filament_name = _catalog_name(item)
+                _store_fallback(article, _catalog_name(item), item.cost_per_kg)
                 return item.cost_per_kg
     if article.filament_price_per_kg is None:
         raise NoFilamentPrice

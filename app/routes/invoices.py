@@ -14,8 +14,15 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
-from app.bambuddy import BambuddyClient, bambuddy_note, get_bambuddy_client
+from app.bambuddy import (
+    BambuddyClient,
+    BambuddyError,
+    archive_minutes,
+    bambuddy_note,
+    get_bambuddy_client,
+)
 from app.db import get_db
+from app.filaments import commit_fallbacks
 from app.invoices import (
     AlreadyFinalized,
     DraftError,
@@ -43,7 +50,6 @@ from app.numbers import (
     format_decimal,
     format_eur,
     parse_amount,
-    parse_decimal,
     parse_int,
     percent,
     plain,
@@ -62,7 +68,6 @@ _CENT = Decimal("0.01")
 MAX_PAYMENT_DAYS = 3650
 MSG_AMOUNT = "Bitte einen Betrag (0 oder mehr) angeben."
 MSG_PERCENT = "Bitte Prozent (0 oder mehr) angeben."
-MAX_HINT_GRAMS = Decimal("1000000")
 
 
 def _get_invoice(db: Session, invoice_id: int) -> Invoice:
@@ -118,28 +123,30 @@ def _header_values(invoice: Invoice) -> dict:
     }  # fmt: skip
 
 
-def _update_hint(request: Request, db: Session) -> dict | None:
+def _update_hint(request: Request, db: Session, client: BambuddyClient | None) -> dict | None:
     """Offer to copy Bambuddy's grams/minutes into a product after importing a changed archive.
 
-    The values travel in the query string (`abweichung`, `grams`, `minutes`) of the redirect
-    that follows the import; anything invalid or unknown is ignored.
+    The redirect after the import carries only ids (`abweichung` = product, `archiv` = archive);
+    the values are read from Bambuddy again. Anything invalid, unknown or unreachable is ignored.
     """
     article_id = parse_int(request.query_params.get("abweichung"))
+    archive_id = parse_int(request.query_params.get("archiv"), maximum=2_147_483_647)
     article = db.get(Article, article_id) if article_id else None
-    if article is None or article.kind != "print":
+    if client is None or not archive_id or article is None or article.kind != "print":
         return None
     try:
-        grams = parse_decimal(request.query_params.get("grams"))
-    except ValueError:
+        archive = client.get_archive(archive_id)
+    except BambuddyError:
         return None
-    minutes = parse_int(request.query_params.get("minutes"))
-    if minutes is None or not 0 <= grams <= MAX_HINT_GRAMS:
+    minutes = archive_minutes(archive)
+    if archive.grams is None or minutes is None:
         return None
-    if grams == article.grams and minutes == article.print_minutes:
+    if archive.grams == article.grams and minutes == article.print_minutes:
         return None  # already up to date (e.g. page reloaded after updating)
     return {
-        "article": article, "grams": plain(grams), "minutes": minutes,
-        "old_grams": plain(article.grams) or "–", "old_minutes": article.print_minutes,
+        "article": article, "archive_id": archive_id, "grams": plain(archive.grams),
+        "minutes": minutes, "old_grams": plain(article.grams) or "–",
+        "old_minutes": article.print_minutes,
     }  # fmt: skip
 
 
@@ -152,6 +159,7 @@ def _page(
     customers = db.scalars(select(Customer).order_by(func.lower(Customer.name))).all()
     shipping = db.scalars(select(ShippingMethod).order_by(ShippingMethod.id)).all()
     totals = draft_totals(db, invoice, client)
+    commit_fallbacks(db)
     return render(
         request, "pages/invoice_edit.html", status_code,
         user=user, invoice=invoice, totals=totals, errors=errors or {},
@@ -160,7 +168,7 @@ def _page(
         shipping_methods=shipping, units=UNITS, line_values=_line_values,
         format_eur=format_eur, format_decimal=format_decimal, oob=False,
         bambuddy_enabled=client is not None, bambuddy_note=bambuddy_note(client),
-        update_hint=_update_hint(request, db),
+        update_hint=_update_hint(request, db, client),
     )  # fmt: skip
 
 
@@ -234,6 +242,7 @@ def invoice_list(
     today = _now(request).date()
     customers = dict(db.execute(select(Customer.id, Customer.name)).all())
     rows = [_list_row(db, inv, today, customers, client) for inv in db.scalars(select(Invoice))]
+    commit_fallbacks(db)
     rows.sort(key=lambda r: (r.day, r.invoice.seq or 0, r.invoice.id), reverse=True)
     years = sorted({r.day.year for r in rows}, reverse=True)
 
@@ -413,6 +422,7 @@ def _confirm_page(
 ) -> Response:  # fmt: skip
     customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
     totals = draft_totals(db, invoice, client)
+    commit_fallbacks(db)
     return render(
         request, "pages/invoice_finalize.html", status_code, user=user, invoice=invoice,
         customer=customer, totals=totals, error=error, format_eur=format_eur,
@@ -443,7 +453,7 @@ def invoice_finalize(
         # Load the filament catalog now, before finalizing takes SQLite's write lock: the
         # prices below then come from the same (cached) answer, or from the fallback if it fails.
         draft_totals(db, invoice, client)
-        db.expire_all()  # drop the refreshed fallback prices: finalizing writes them under its lock
+        commit_fallbacks(db)  # keep the refreshed fallback prices, even if Bambuddy fails next
     config = request.app.state.config
     now = _now(request)
     render_pdf = getattr(request.app.state, "pdf_renderer", None) or render_invoice_pdf
@@ -657,6 +667,7 @@ def line_update(
     if not errors:
         update_line(db, line, **values)
     totals = draft_totals(db, invoice, client)
+    commit_fallbacks(db)
     row = next(x for x in totals.lines if x.line.id == line.id)
     return render(
         request, "partials/invoice_line_status.html", status_code,

@@ -12,6 +12,7 @@ from app.filaments import (
     FilamentOption,
     NoFilamentPrice,
     article_price,
+    commit_fallbacks,
     default_local_filament,
     list_filaments,
 )
@@ -287,6 +288,7 @@ def article_list(
             prices[a.id] = format_eur(article_price(db, a, client).unit_price)
         except ValueError:
             prices[a.id] = "–"
+    commit_fallbacks(db)
     return render(
         request, "pages/articles.html", user=user, articles=articles, prices=prices,
         bambuddy_note=bambuddy_note(client),

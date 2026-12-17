@@ -367,35 +367,56 @@ def test_article_calc_partial_with_bambuddy_filament(configured, catalog):
 # ---- import: existing product -------------------------------------------------------------
 
 
-def test_import_existing_hash_adds_line(configured, make_draft):
+def _mock_archives(mock, over=None):
+    """Single-archive endpoint for the fixture archives; `over` = {id: {field: value}}."""
+    for item in fixture("archives.json"):
+        mock.get(f"/api/v1/archives/{item['id']}").respond(
+            json={**item, **(over or {}).get(item["id"], {})}
+        )
+
+
+CHANGED = {101: {"filament_used_grams": 50, "print_time_seconds": 9000}}
+
+
+def test_import_existing_hash_adds_line(configured, mock, make_draft):
+    _mock_archives(mock)
     iid = make_draft()
     aid = _article(content_hash=HASH)
-    r = configured.post(f"/rechnungen/{iid}/bambuddy/101", data=_archive_form(quantity="3"),
+    r = configured.post(f"/rechnungen/{iid}/bambuddy/101", data={"quantity": "3"},
                         follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/rechnungen/{iid}"
     (line,) = _lines(iid)
     assert line.article_id == aid and line.quantity == 3
 
 
-def test_import_existing_hash_with_changed_values_offers_update(configured, make_draft):
+def test_import_values_come_from_bambuddy_not_from_the_form(configured, mock, make_draft):
+    _mock_archives(mock)
+    iid = make_draft()
+    _article(content_hash=HASH)
+    r = configured.post(f"/rechnungen/{iid}/bambuddy/102",
+                        data={"content_hash": HASH, "grams": "1", "name": "böse"},
+                        follow_redirects=False)
+    assert r.headers["location"] == f"/bambuddy/import/102?rechnung={iid}"  # hash of 102 is unknown
+    assert _lines(iid) == []
+
+
+def test_import_existing_hash_with_changed_values_offers_update(configured, mock, make_draft):
+    _mock_archives(mock, CHANGED)
     iid = make_draft()
     aid = _article(content_hash=HASH)
-    r = configured.post(f"/rechnungen/{iid}/bambuddy/101",
-                        data=_archive_form(grams="50", print_minutes="150"), follow_redirects=False)
+    r = configured.post(f"/rechnungen/{iid}/bambuddy/101", follow_redirects=False)
     assert r.status_code == 303
     location = r.headers["location"]
+    assert f"abweichung={aid}" in location and "archiv=101" in location and "grams" not in location
     assert len(_lines(iid)) == 1  # the line is created anyway
     page = configured.get(location)
     assert "am Produkt aktualisieren" in page.text
     assert f'action="/artikel/{aid}/bambuddy-aktualisieren"' in page.text
     assert "50 g" in page.text and "42,5 g" in page.text
-    # nothing changed yet
-    with SessionLocal() as db:
+    with SessionLocal() as db:  # nothing changed yet
         assert db.get(Article, aid).grams == D("42.5")
-    upd = configured.post(
-        f"/artikel/{aid}/bambuddy-aktualisieren",
-        data={"grams": "50", "print_minutes": "150", "rechnung": str(iid)}, follow_redirects=False,
-    )
+    upd = configured.post(f"/artikel/{aid}/bambuddy-aktualisieren",
+                          data={"archiv": "101", "rechnung": str(iid)}, follow_redirects=False)
     assert upd.status_code == 303 and upd.headers["location"] == f"/rechnungen/{iid}"
     with SessionLocal() as db:
         art = db.get(Article, aid)
@@ -403,69 +424,103 @@ def test_import_existing_hash_with_changed_values_offers_update(configured, make
     assert "am Produkt aktualisieren" not in configured.get(f"/rechnungen/{iid}").text
 
 
-def test_update_hint_ignores_unknown_article_and_junk(configured, make_draft):
+def test_update_ignores_posted_values(configured, mock, make_draft):
+    _mock_archives(mock, CHANGED)
+    aid = _article(content_hash=HASH)
+    configured.post(f"/artikel/{aid}/bambuddy-aktualisieren",
+                    data={"archiv": "101", "grams": "9999", "print_minutes": "1"})
+    with SessionLocal() as db:
+        assert db.get(Article, aid).grams == D("50")
+
+
+def test_update_hint_ignores_unknown_article_and_junk(configured, mock, make_draft):
+    _mock_archives(mock)
     iid = make_draft()
-    r = configured.get(f"/rechnungen/{iid}?abweichung=999&grams=x&minutes=y")
-    assert r.status_code == 200 and "am Produkt aktualisieren" not in r.text
+    for query in ("abweichung=999&archiv=101", "abweichung=1&archiv=x", "abweichung=x"):
+        r = configured.get(f"/rechnungen/{iid}?{query}")
+        assert r.status_code == 200 and "am Produkt aktualisieren" not in r.text
 
 
-def test_import_requires_draft(configured, make_draft):
+def test_import_requires_draft(configured, mock):
+    _mock_archives(mock)
     iid = _open_invoice()
-    r = configured.post(f"/rechnungen/{iid}/bambuddy/101", data=_archive_form())
+    r = configured.post(f"/rechnungen/{iid}/bambuddy/101")
     assert r.status_code == 409
 
 
-def test_import_rejects_garbage_values(configured, make_draft):
+def test_import_bad_quantity(configured, mock, make_draft):
+    _mock_archives(mock)
     iid = make_draft()
-    r = configured.post(f"/rechnungen/{iid}/bambuddy/101",
-                        data=_archive_form(grams="viel", content_hash="x" * 500))
-    assert r.status_code == 422
+    assert configured.post(f"/rechnungen/{iid}/bambuddy/101", data={"quantity": "0"}).status_code == 422
     assert _lines(iid) == []
+
+
+@pytest.mark.parametrize("failure", ["timeout", "401", "500", "gzip", "json"])
+def test_import_with_bambuddy_failing_gives_message_not_500(configured, mock, make_draft, failure):
+    iid = make_draft()
+    route = mock.get("/api/v1/archives/101")
+    if failure == "timeout":
+        route.mock(side_effect=httpx.TimeoutException("x"))
+    elif failure == "gzip":
+        route.mock(side_effect=httpx.DecodingError("kaputt"))
+    elif failure == "json":
+        route.respond(200, text="<html>")
+    else:
+        route.respond(int(failure))
+    r = configured.post(f"/rechnungen/{iid}/bambuddy/101")
+    assert r.status_code == 502 and "Bambuddy" in r.text and KEY not in r.text
+    assert _lines(iid) == []
+    assert configured.get(f"/bambuddy/import/101?rechnung={iid}").status_code == 502
+
+
+def test_import_without_bambuddy_config(auth_client, make_draft):
+    iid = make_draft()
+    r = auth_client.post(f"/rechnungen/{iid}/bambuddy/101")
+    assert r.status_code == 409 and "noch nicht eingerichtet" in r.text
 
 
 # ---- import: new product ------------------------------------------------------------------
 
 
-def test_import_unknown_hash_redirects_to_import_form(configured, catalog, make_draft):
+def test_import_unknown_hash_redirects_to_import_form(configured, mock, make_draft):
+    _mock_archives(mock)
     iid = make_draft()
-    r = configured.post(f"/rechnungen/{iid}/bambuddy/101", data=_archive_form(), follow_redirects=False)
+    r = configured.post(f"/rechnungen/{iid}/bambuddy/101", follow_redirects=False)
     assert r.status_code == 303
-    parts = urlsplit(r.headers["location"])
-    assert parts.path == "/bambuddy/import/101"
-    q = parse_qs(parts.query)
-    assert q["rechnung"] == [str(iid)] and q["content_hash"] == [HASH] and q["name"] == ["Muster-Vase"]
+    assert r.headers["location"] == f"/bambuddy/import/101?rechnung={iid}"  # ids only
     assert _lines(iid) == []
     with SessionLocal() as db:
         assert db.scalars(select(Article)).first() is None  # nothing created yet
 
 
-def test_import_form_is_prefilled_with_matched_filament(configured, catalog, make_draft):
+def test_import_form_is_prefilled_with_matched_filament(configured, mock, catalog, make_draft):
+    _mock_archives(mock)
     _local_filament()
     iid = make_draft()
-    r = configured.get(
-        f"/bambuddy/import/101?rechnung={iid}&name=Muster-Vase&grams=42,5&print_minutes=120"
-        f"&content_hash={HASH}&filament_type=PLA&filament_color=%23FFFFFF"
-    )
+    r = configured.get(f"/bambuddy/import/101?rechnung={iid}")
     assert r.status_code == 200
     assert 'value="Muster-Vase"' in r.text and 'value="42,5"' in r.text and 'value="120"' in r.text
     assert 'value="bambuddy:7" selected' in r.text  # matched by type PLA
-    assert f'name="content_hash" value="{HASH}"' in r.text
     assert 'hx-post="/artikel/calc"' in r.text
     assert 'action="/bambuddy/import/101/neu"' in r.text
     assert 'action="/bambuddy/import/101/zuordnen"' in r.text
+    assert 'name="rounding_enabled" value="1" checked' in r.text  # like "Neuer Artikel"
+    assert "hash-vase-0001" not in r.text  # the hash is never put into the page
 
 
-def test_import_form_falls_back_to_default_filament(configured, catalog, make_draft):
+def test_import_form_falls_back_to_default_filament(configured, mock, catalog, make_draft):
+    _mock_archives(mock, {102: {"filament_type": "ABS"}})
     fid = _local_filament()
     iid = make_draft()
-    r = configured.get(f"/bambuddy/import/102?rechnung={iid}&name=Halter&filament_type=ABS")
+    r = configured.get(f"/bambuddy/import/102?rechnung={iid}")
     assert f'value="local:{fid}" selected' in r.text
 
 
 def test_import_form_without_any_filament_does_not_crash(configured, mock, make_draft):
+    _mock_archives(mock)
     mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
     iid = make_draft()
-    r = configured.get(f"/bambuddy/import/102?rechnung={iid}&name=Halter&filament_type=PLA")
+    r = configured.get(f"/bambuddy/import/102?rechnung={iid}")
     assert r.status_code == 200
     assert " selected" not in r.text.split('name="filament"')[1].split("</select>")[0]
 
@@ -473,26 +528,28 @@ def test_import_form_without_any_filament_does_not_crash(configured, mock, make_
 def test_import_form_rejects_bad_query(configured):
     assert configured.get("/bambuddy/import/0").status_code == 422
     assert configured.get("/bambuddy/import/101?rechnung=abc").status_code == 422
-    r = configured.get("/bambuddy/import/101?grams=viel&print_minutes=-5&content_hash=" + "x" * 500)
-    assert r.status_code == 200  # junk values are simply not prefilled
-    assert "x" * 500 not in r.text
 
 
-def test_import_new_creates_article_and_line(configured, catalog, make_draft):
+def test_import_new_creates_article_and_line(configured, mock, catalog, make_draft):
+    _mock_archives(mock)
     iid = make_draft()
-    r = configured.post("/bambuddy/import/101/neu", data=_new_form(iid), follow_redirects=False)
+    r = configured.post("/bambuddy/import/101/neu",
+                        data=_new_form(iid, content_hash="böse", rounding_enabled="1"),
+                        follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/rechnungen/{iid}"
     with SessionLocal() as db:
         (art,) = db.scalars(select(Article)).all()
-        assert art.content_hash == HASH and art.name == "Muster-Vase"
+        assert art.content_hash == HASH and art.name == "Muster-Vase"  # hash from Bambuddy
         assert art.grams == D("42.5") and art.print_minutes == 120 and art.pieces_per_plate == 4
         assert (art.filament_source, art.filament_ref) == ("bambuddy", "7")
         assert art.filament_price_per_kg == D("22.9") and "PLA" in art.filament_name
+        assert art.rounding_enabled is True
     (line,) = _lines(iid)
     assert line.article_id == art.id and line.kind == "print"
 
 
-def test_import_new_requires_pieces_per_plate(configured, catalog, make_draft):
+def test_import_new_requires_pieces_per_plate(configured, mock, catalog, make_draft):
+    _mock_archives(mock)
     iid = make_draft()
     r = configured.post("/bambuddy/import/101/neu", data=_new_form(iid, pieces_per_plate=""))
     assert r.status_code == 422 and "ab 1" in r.text
@@ -502,7 +559,8 @@ def test_import_new_requires_pieces_per_plate(configured, catalog, make_draft):
     assert _lines(iid) == []
 
 
-def test_import_new_without_invoice_only_creates_article(configured, catalog):
+def test_import_new_without_invoice_only_creates_article(configured, mock, catalog):
+    _mock_archives(mock)
     r = configured.post("/bambuddy/import/101/neu", data=_new_form("", rechnung=""),
                         follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/artikel"
@@ -510,7 +568,8 @@ def test_import_new_without_invoice_only_creates_article(configured, catalog):
         assert db.scalars(select(Article)).first().content_hash == HASH
 
 
-def test_import_new_with_finalized_invoice_is_refused(configured, catalog, make_draft):
+def test_import_new_with_finalized_invoice_is_refused(configured, mock, catalog):
+    _mock_archives(mock)
     iid = _open_invoice()
     r = configured.post("/bambuddy/import/101/neu", data=_new_form(iid))
     assert r.status_code == 409
@@ -518,42 +577,135 @@ def test_import_new_with_finalized_invoice_is_refused(configured, catalog, make_
         assert db.scalars(select(Article)).first() is None
 
 
-def test_assign_to_existing_article_sets_hash(configured, make_draft):
+def test_import_new_refuses_a_hash_that_is_already_taken(configured, mock, catalog, make_draft):
+    _mock_archives(mock)
+    iid = make_draft()
+    _article(name="Vorhandene Vase", content_hash=HASH)
+    r = configured.post("/bambuddy/import/101/neu", data=_new_form(iid))
+    assert r.status_code == 422 and "Vorhandene Vase" in r.text
+    with SessionLocal() as db:
+        assert len(db.scalars(select(Article)).all()) == 1
+    assert _lines(iid) == []
+
+
+def test_assign_to_existing_article_sets_hash(configured, mock, make_draft):
+    _mock_archives(mock)
     iid = make_draft()
     aid = _article(filament_source=None, filament_ref=None, filament_price_per_kg=D("20"))
-    r = configured.post(
-        "/bambuddy/import/101/zuordnen",
-        data={"article_id": str(aid), "rechnung": str(iid), "content_hash": HASH,
-              "grams": "42,5", "print_minutes": "120"},
-        follow_redirects=False,
-    )
+    r = configured.post("/bambuddy/import/101/zuordnen",
+                        data={"article_id": str(aid), "rechnung": str(iid), "content_hash": "böse"},
+                        follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/rechnungen/{iid}"
     with SessionLocal() as db:
         assert db.get(Article, aid).content_hash == HASH
     (line,) = _lines(iid)
     assert line.article_id == aid
     # a later import of the same archive now finds the product
-    again = configured.post(f"/rechnungen/{iid}/bambuddy/101", data=_archive_form(), follow_redirects=False)
+    again = configured.post(f"/rechnungen/{iid}/bambuddy/101", follow_redirects=False)
     assert again.headers["location"] == f"/rechnungen/{iid}" and len(_lines(iid)) == 2
 
 
-def test_assign_needs_a_print_article_and_a_hash(configured, make_draft):
+def test_assign_needs_a_print_article_and_a_hash(configured, mock, make_draft):
+    _mock_archives(mock)
     iid = make_draft()
     with SessionLocal() as db:
         fixed = Article(kind="fixed", name="Service", unit="pauschal", fixed_price=D("10"))
         db.add(fixed)
         db.commit()
         fid = fixed.id
-    base = {"rechnung": str(iid), "content_hash": HASH}
+    base = {"rechnung": str(iid)}
     assert configured.post("/bambuddy/import/101/zuordnen", data={**base, "article_id": str(fid)}).status_code == 422
     assert configured.post("/bambuddy/import/101/zuordnen", data={**base, "article_id": ""}).status_code == 422
     aid = _article()
-    assert configured.post(
-        "/bambuddy/import/101/zuordnen", data={**base, "article_id": str(aid), "content_hash": ""}
-    ).status_code == 422
+    # archive 103 has no hash
+    assert configured.post("/bambuddy/import/103/zuordnen", data={**base, "article_id": str(aid)}).status_code == 422
     with SessionLocal() as db:
         assert db.get(Article, aid).content_hash is None
+    assert _lines(iid) == []
 
+
+def test_assign_refuses_a_hash_that_belongs_to_another_article(configured, mock, make_draft):
+    _mock_archives(mock)
+    iid = make_draft()
+    owner = _article(name="Besitzer", content_hash=HASH)
+    other = _article(name="Anderes")
+    r = configured.post("/bambuddy/import/101/zuordnen",
+                        data={"article_id": str(other), "rechnung": str(iid)})
+    assert r.status_code == 422 and "Besitzer" in r.text
+    with SessionLocal() as db:
+        assert db.get(Article, other).content_hash is None
+    # assigning to the owner again is fine
+    ok = configured.post("/bambuddy/import/101/zuordnen",
+                         data={"article_id": str(owner), "rechnung": str(iid)}, follow_redirects=False)
+    assert ok.status_code == 303
+
+
+# ---- robustness and persisted fallback prices -----------------------------------------------
+
+
+def test_decoding_error_gives_message_not_500(configured, mock, make_draft):
+    iid = make_draft()
+    broken = httpx.DecodingError("kaputt")
+    mock.get("/api/v1/archives/").mock(side_effect=broken)
+    r = configured.get(f"/bambuddy/archive?rechnung={iid}")
+    assert r.status_code == 200 and "konnte nicht gelesen werden" in r.text
+    mock.post("/api/v1/auth/media-token").mock(side_effect=broken)
+    assert configured.get("/bambuddy/vorschau/101").status_code == 502
+    mock.get("/api/v1/archives/").mock(side_effect=broken)
+    r = configured.post("/einstellungen/bambuddy/test", data={"bambuddy_url": BASE, "bambuddy_api_key": ""})
+    assert r.status_code == 200 and "konnte nicht gelesen werden" in r.text
+
+
+def test_non_ascii_key_is_rejected_in_settings(auth_client):
+    key = "schlüssel-1234567890"
+    r = auth_client.post("/einstellungen/bambuddy", data={"bambuddy_url": BASE, "bambuddy_api_key": key})
+    assert r.status_code == 422 and key not in r.text
+    r = auth_client.post("/einstellungen/bambuddy/test", data={"bambuddy_url": BASE, "bambuddy_api_key": key})
+    assert r.status_code == 422 and key not in r.text
+    assert _bambuddy_settings() == ("", "")
+
+
+def test_non_ascii_stored_key_gives_message_not_500(configured, make_draft):
+    with SessionLocal() as db:
+        get_settings(db).bambuddy_api_key = "schlüssel-1234567890"
+        db.commit()
+    iid = make_draft()
+    r = configured.get(f"/bambuddy/archive?rechnung={iid}")
+    assert r.status_code == 200 and "schlüssel" not in r.text
+
+
+def test_refreshed_fallback_price_survives_bambuddy_going_down(configured, mock, catalog, make_draft):
+    from app.filaments import clear_catalog_cache
+    from tests.test_finalize import Recorder
+
+    configured.app.state.pdf_renderer = Recorder()
+    with SessionLocal() as db:
+        cust = Customer(name="Erika Mustermann")
+        db.add(cust)
+        db.commit()
+        cid = cust.id
+    iid = make_draft(customer_id=cid)
+    aid = _pricey_article()
+    _line(iid, aid)
+    expected = _total(iid, BambuddyClient(BASE, KEY))  # price with the catalog's 22,90
+    assert expected != _total(iid, None)  # stored fallback is still 18
+    confirm = configured.get(f"/rechnungen/{iid}/finalisieren")
+    assert format_eur(expected) in confirm.text
+    with SessionLocal() as db:  # the page persisted the refreshed price
+        assert db.get(Article, aid).filament_price_per_kg == D("22.9")
+    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
+    clear_catalog_cache()  # as if the five minutes were over
+    r = configured.post(f"/rechnungen/{iid}/finalisieren", follow_redirects=False)
+    assert r.status_code == 303
+    with SessionLocal() as db:
+        assert db.get(Invoice, iid).total == expected
+
+
+def test_article_list_persists_refreshed_fallback(configured, catalog):
+    aid = _pricey_article()
+    configured.get("/artikel")
+    with SessionLocal() as db:
+        assert db.get(Article, aid).filament_price_per_kg == D("22.9")
 
 # ---- settings -----------------------------------------------------------------------------
 

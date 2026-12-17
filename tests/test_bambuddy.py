@@ -9,6 +9,7 @@ import respx
 from app import filaments as fil_mod
 from app.bambuddy import (
     ArchiveItem,
+    archive_minutes,
     BambuddyClient,
     BambuddyError,
     CatalogFilament,
@@ -197,6 +198,52 @@ def test_client_from_settings():
     assert client_from_settings(AppSettings(bambuddy_url=BASE, bambuddy_api_key="")) is None
     client = client_from_settings(AppSettings(bambuddy_url=BASE + "/", bambuddy_api_key=KEY))
     assert isinstance(client, BambuddyClient) and client.base_url == BASE
+
+
+def test_get_archive_maps_fields(mock):
+    item = fixture("archives.json")[0]
+    mock.get("/api/v1/archives/101").respond(json=item)
+    archive = make_client().get_archive(101)
+    assert archive.id == 101 and archive.name == "Muster-Vase" and archive.grams == D("42.5")
+    assert archive.content_hash == "hash-vase-0001" and archive_minutes(archive) == 120
+    mock.get("/api/v1/archives/999").respond(404)
+    client = make_client()
+    with pytest.raises(BambuddyError, match="nicht"):
+        client.get_archive(999)
+    assert client.last_error is None  # a missing archive is not a connection problem
+    mock.get("/api/v1/archives/5").respond(json=["nope"])
+    with pytest.raises(BambuddyError, match="Antwort"):
+        make_client().get_archive(5)
+
+
+def test_decoding_error_becomes_bambuddy_error(mock):
+    mock.get("/api/v1/archives/").mock(side_effect=httpx.DecodingError("kaputt"))
+    with pytest.raises(BambuddyError, match="nicht gelesen"):
+        make_client().list_archives()
+
+
+def test_non_ascii_key_becomes_bambuddy_error_without_leak(mock):
+    key = "schlüssel-1234567890"
+    mock.get("/api/v1/archives/").respond(json=[])
+    with pytest.raises(BambuddyError) as err:
+        BambuddyClient(BASE, key).list_archives()
+    assert key not in str(err.value)
+
+
+@pytest.mark.parametrize("kind", ["json", "shape", "http404", "http400"])
+def test_other_failures_are_remembered_too(mock, kind):
+    route = mock.get("/api/v1/filament-catalog/")
+    if kind == "json":
+        route.respond(200, text="<html>")
+    elif kind == "shape":
+        route.respond(200, json={"x": 1})
+    else:
+        route.respond(int(kind[4:]))
+    client = make_client()
+    for _ in range(3):
+        with pytest.raises(BambuddyError):
+            client.list_filaments()
+    assert route.call_count == 1
 
 
 # ---- filament list, cache, matching -------------------------------------------------------

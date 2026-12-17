@@ -13,9 +13,7 @@
     <input type="hidden" name="kind" value="print">
     <input type="hidden" name="unit" value="Stück">
     <input type="hidden" name="rechnung" value="{{ invoice.id if invoice else '' }}">
-    <input type="hidden" name="content_hash" value="{{ meta.content_hash }}">
-    <input type="hidden" name="filament_type" value="{{ meta.filament_type }}">
-    <input type="hidden" name="filament_color" value="{{ meta.filament_color }}">
+    {% if errors.get("_hash") %}<p class="error" role="alert">{{ errors["_hash"] }}</p>{% endif %}
     <div hx-post="/artikel/calc" hx-trigger="input changed delay:300ms, change delay:300ms"
          hx-include="closest form" hx-target="#calc-result" hx-swap="outerHTML">
       {{ field("name", "Name", required=true) }}
@@ -35,6 +33,7 @@
         {% if errors.get("filament") %}<span class="error" role="alert">{{ errors["filament"] }}</span>{% endif %}
       </label>
       {% if filament_note %}<p class="hint">{{ filament_note }}</p>{% endif %}
+      <label><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
       <h3>Kalkulation</h3>
       {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}
     </div>
@@ -46,16 +45,10 @@
 <section class="card">
   <h2>Vorhandenem Produkt zuordnen</h2>
   {% if assign_error %}<p class="error" role="alert">{{ assign_error }}</p>{% endif %}
-  {% if meta.content_hash %}
+  {% if has_hash %}
   <form method="post" action="/bambuddy/import/{{ archive_id }}/zuordnen">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="rechnung" value="{{ invoice.id if invoice else '' }}">
-    <input type="hidden" name="content_hash" value="{{ meta.content_hash }}">
-    <input type="hidden" name="name" value="{{ values.get('name', '') }}">
-    <input type="hidden" name="grams" value="{{ values.get('grams', '') }}">
-    <input type="hidden" name="print_minutes" value="{{ values.get('print_minutes', '') }}">
-    <input type="hidden" name="filament_type" value="{{ meta.filament_type }}">
-    <input type="hidden" name="filament_color" value="{{ meta.filament_color }}">
     <label>Produkt
       <select name="article_id">
         <option value="">– bitte wählen –</option>

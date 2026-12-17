@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -88,6 +88,13 @@ def reset_runtime_state() -> None:
     """Forget media tokens and the thumbnail circuit breaker (settings change, tests)."""
     _MEDIA_TOKENS.clear()
     _THUMBNAIL_DOWN.clear()
+
+
+def archive_minutes(item: ArchiveItem) -> int | None:
+    """Print time of an archive in whole minutes (rounded half up)."""
+    if item.print_minutes is None:
+        return None
+    return int(item.print_minutes.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def _text(value: object, limit: int = 200) -> str | None:
@@ -196,7 +203,10 @@ class BambuddyClient:
                         for chunk in response.iter_bytes():
                             body += chunk
                             if len(body) > max_bytes:
-                                raise self._fail("Die Antwort von Bambuddy ist zu groß.", remember=False)
+                                raise self._fail(
+                                    "Die Antwort von Bambuddy ist zu groß.",
+                                    remember=max_bytes == MAX_JSON_BYTES,
+                                )
                     return _Reply(
                         response.status_code, response.headers.get("content-type", ""), bytes(body)
                     )
@@ -208,6 +218,8 @@ class BambuddyClient:
             raise self._fail(
                 "Bambuddy ist nicht erreichbar. Bitte Adresse und Netzwerk prüfen."
             ) from None
+        except (httpx.HTTPError, UnicodeError, ValueError):  # e.g. broken gzip, odd header bytes
+            raise self._fail("Die Antwort von Bambuddy konnte nicht gelesen werden.") from None
 
     def _check(self, reply: _Reply, *, remember: bool = True) -> _Reply:
         if reply.status in (401, 403):
@@ -218,17 +230,19 @@ class BambuddyClient:
             )
         if reply.status >= 300:
             raise self._fail(
-                f"Bambuddy meldet einen Fehler (HTTP {reply.status}).", remember=reply.status >= 500
+                f"Bambuddy meldet einen Fehler (HTTP {reply.status}).", remember=remember
             )
         return reply
 
     def _json(self, path: str, params: dict | None = None) -> object:
-        reply = self._check(self._send("GET", path, params=params))
+        return self._parse_json(self._check(self._send("GET", path, params=params)))
+
+    def _parse_json(self, reply: _Reply) -> object:
         try:
             return json.loads(reply.body)
         except ValueError:
             raise self._fail(
-                "Ungültige Antwort von Bambuddy (kein JSON). Stimmt die Adresse?", remember=False
+                "Ungültige Antwort von Bambuddy (kein JSON). Stimmt die Adresse?"
             ) from None
 
     def _json_list(self, path: str, params: dict | None = None) -> list:
@@ -236,7 +250,7 @@ class BambuddyClient:
         if isinstance(data, dict) and isinstance(data.get("items"), list):
             data = data["items"]
         if not isinstance(data, list):
-            raise self._fail("Unerwartete Antwort von Bambuddy (Liste erwartet).", remember=False)
+            raise self._fail("Unerwartete Antwort von Bambuddy (Liste erwartet).")
         return data
 
     # ---- API ------------------------------------------------------------------------------
@@ -244,6 +258,17 @@ class BambuddyClient:
     def list_archives(self, limit: int = 24, offset: int = 0) -> list[ArchiveItem]:
         rows = self._json_list("/archives/", {"limit": int(limit), "offset": int(offset)})
         return [item for raw in rows if (item := _archive_from_json(raw)) is not None]
+
+    def get_archive(self, archive_id: int) -> ArchiveItem:
+        """One archive with the same fields as in the list (name, grams, minutes, hash, ...)."""
+        reply = self._send("GET", f"/archives/{int(archive_id)}")
+        if reply.status == 404:
+            raise self._fail("Dieses Archiv gibt es in Bambuddy nicht (mehr).", remember=False)
+        data = self._parse_json(self._check(reply))
+        item = _archive_from_json(data)
+        if item is None:
+            raise self._fail("Unerwartete Antwort von Bambuddy (Archiv erwartet).")
+        return item
 
     def list_filaments(self) -> list[CatalogFilament]:
         rows = self._json_list("/filament-catalog/")
@@ -278,7 +303,7 @@ class BambuddyClient:
                 data = None
             token = data.get("token") if isinstance(data, dict) else None
             if not isinstance(token, str) or not token.strip():
-                raise self._fail("Bambuddy hat kein gültiges Token für Bilder geliefert.", remember=False)
+                raise self._fail("Bambuddy hat kein gültiges Token für Bilder geliefert.")
             ttl = TOKEN_DEFAULT_SECONDS
             expires_in = _number(data.get("expires_in"))
             if expires_in is not None:
