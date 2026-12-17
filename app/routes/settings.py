@@ -17,6 +17,7 @@ from app.bambuddy import (
     reset_runtime_state,
     thumbnail_cache_dir,
 )
+from app.backup import list_backups
 from app.db import get_db
 from app.filaments import clear_catalog_cache
 from app.models import LocalFilament, ShippingMethod, User
@@ -68,6 +69,14 @@ LOGO_CONTENT_TYPES = {"png": "image/png", "jpg": "image/jpeg", "svg": "image/svg
 LOGO_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
 
 
+def _human_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.0f} KB".replace(".", ",")
+    return f"{size / (1024 * 1024):.1f} MB".replace(".", ",")
+
+
 def _plain(value: Decimal) -> str:
     """Decimal as German input text without trailing zeros (`0,41`, `1000`)."""
     text = format(value.normalize(), "f")
@@ -108,6 +117,8 @@ def _page(
         iban_masked=mask_iban(s.iban),
         bambuddy_key_masked=mask_api_key(s.bambuddy_api_key),
         bambuddy_test=bambuddy_test,
+        backups=list_backups(request.app.state.config.data_dir / "backups"),
+        backup_size=_human_size,
         has_logo=bool(s.logo_filename),
         logo_version=s.logo_filename or "",
         filaments=db.scalars(select(LocalFilament).order_by(LocalFilament.id)).all(),

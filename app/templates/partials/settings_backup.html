@@ -1,0 +1,17 @@
+<section class="card" id="datensicherung">
+  <h2>Datensicherung</h2>
+  <p class="hint">Jede Nacht um 03:00 Uhr wird die Datenbank gesichert (die letzten 14 bleiben im Ordner <code>backups</code> des Datenverzeichnisses).</p>
+  <p><a class="button primary" href="/backup/export">Alle Daten als ZIP herunterladen</a></p>
+  {% if backups %}
+  <table>
+    <thead><tr><th>Datei</th><th>Größe</th><th>Erstellt</th></tr></thead>
+    <tbody>
+      {% for b in backups %}
+      <tr><td>{{ b.name }}</td><td>{{ backup_size(b.size) }}</td><td>{{ b.modified.strftime("%d.%m.%Y %H:%M") }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="hint">Noch keine automatische Sicherung vorhanden.</p>
+  {% endif %}
+</section>

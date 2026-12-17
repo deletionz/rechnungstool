@@ -9,12 +9,14 @@ from fastapi.staticfiles import StaticFiles
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.auth import SESSION_COOKIE, NotAuthenticated, get_session_user, utcnow
-from app.config import Config
+from app.backup import BackupScheduler
+from app.config import DB_FILENAME, Config
 from app.csrf import CSRF_COOKIE, is_valid_token, new_token, session_csrf_token, verify_csrf
 from app.db import SessionLocal, init_engine, run_migrations
 from app.invoices import DraftError
 from app.models import ImmutableInvoiceError
 from app.routes import accessories as accessory_routes
+from app.routes import backup as backup_routes
 from app.routes import articles as article_routes
 from app.routes import auth as auth_routes
 from app.routes import bambuddy as bambuddy_routes
@@ -26,7 +28,6 @@ from app.routes import setup as setup_routes
 from app.settings_service import get_settings
 
 STATIC_DIR = Path(__file__).parent / "static"
-DB_FILENAME = "rechnungstool.sqlite3"
 SETUP_OPEN_PATHS = ("/setup", "/static", "/healthz")
 
 
@@ -49,8 +50,17 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.engine = init_engine(db_path)
     with SessionLocal() as db:
         get_settings(db)  # make sure row 1 exists before concurrent requests
-    yield
-    app.state.engine.dispose()
+    scheduler = None
+    if config.scheduler:
+        scheduler = BackupScheduler(db_path, config.data_dir / "backups", config.tz)
+        scheduler.start()
+    app.state.scheduler = scheduler
+    try:
+        yield
+    finally:
+        if scheduler is not None:
+            scheduler.stop()
+        app.state.engine.dispose()
 
 
 def _set_csrf_cookie(response: Response, request: Request, token: str) -> None:
@@ -125,6 +135,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(article_routes.router)
     app.include_router(invoice_routes.router)
     app.include_router(bambuddy_routes.router)
+    app.include_router(backup_routes.router)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

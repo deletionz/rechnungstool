@@ -1,7 +1,39 @@
 {% extends "base.html" %}
+{% block title %}Start – Rechnungstool{% endblock %}
 {% block content %}
+<h1>Start</h1>
 <section class="card">
-  <h1>Willkommen</h1>
-  <p>Angemeldet als {{ user.username }}.</p>
+  <div class="actions">
+    <form method="post" action="/rechnungen/neu">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="primary">Neue Rechnung</button>
+    </form>
+    <a class="button primary" href="/artikel/neu">Neuer Artikel</a>
+  </div>
+</section>
+<section class="card">
+  <h2>Rechnungen</h2>
+  <ul class="list">
+    <li><a href="/rechnungen?status=offen">Offen</a>:
+      <strong data-stat="open-count">{{ open_count }}</strong> ·
+      <strong data-stat="open-sum">{{ format_eur(open_sum) }}</strong></li>
+    <li><a href="/rechnungen?status=ueberfaellig">Überfällig</a>:
+      <strong data-stat="overdue-count">{{ overdue_count }}</strong> ·
+      <strong data-stat="overdue-sum">{{ format_eur(overdue_sum) }}</strong></li>
+    <li><a href="/rechnungen?status=entwurf">Entwürfe</a>:
+      <strong data-stat="draft-count">{{ drafts }}</strong></li>
+  </ul>
+</section>
+<section class="card">
+  <h2>Zubehör unter Mindestbestand</h2>
+  {% if low_stock %}
+  <ul class="list">
+    {% for a in low_stock %}
+    <li><a href="/zubehoer/{{ a.id }}">{{ a.name }}</a>: {{ a.stock }} von mindestens {{ a.min_stock }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hint">Alles ausreichend vorrätig.</p>
+  {% endif %}
 </section>
 {% endblock %}
