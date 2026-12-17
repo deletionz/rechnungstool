@@ -29,6 +29,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["requires_weasyprint: needs a working WeasyPrint/Pango (skipped otherwise)"]
+# Still needed (verified): starlette's TestClient warns on import while httpx is the client.
 filterwarnings = [
     "ignore:Using .httpx. with .starlette.testclient. is deprecated",
 ]

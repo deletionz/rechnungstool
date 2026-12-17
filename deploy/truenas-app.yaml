@@ -1,0 +1,10 @@
+# TrueNAS SCALE: Apps > Discover Apps > Custom App > "Install via YAML"
+# /mnt/POOL/apps/rechnungstool must exist and belong to UID/GID 568.
+services:
+  rechnungstool:
+    image: ghcr.io/deletionz/rechnungstool:latest
+    user: "568:568"
+    ports: ["30447:8000"]
+    volumes: ["/mnt/POOL/apps/rechnungstool:/data"]
+    environment: { TZ: Europe/Berlin }
+    restart: unless-stopped

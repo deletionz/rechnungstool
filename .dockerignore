@@ -1,0 +1,16 @@
+.git
+.gitattributes
+.github
+.venv
+data/
+.superpowers/
+tests/
+docs/
+deploy/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+*.xlsx
+.env
+Rechnungstool Start-Prompt.md

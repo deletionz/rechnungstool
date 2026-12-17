@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -151,10 +152,16 @@ def _weasyprint_works() -> bool:
     return _WEASYPRINT_OK
 
 
+def weasyprint_skip_allowed(environ=None) -> bool:
+    """Skipping PDF tests is only OK locally; with CI set (GitHub Actions) they must run and fail."""
+    environ = os.environ if environ is None else environ
+    return not environ.get("CI")
+
+
 def pytest_collection_modifyitems(config, items):
     """Skip tests marked `requires_weasyprint` where WeasyPrint cannot render."""
     marked = [i for i in items if i.get_closest_marker("requires_weasyprint")]
-    if marked and not _weasyprint_works():
-        skip = pytest.mark.skip(reason="WeasyPrint/Pango nicht verfÃ¼gbar â€“ lÃ¤uft in Docker/CI")
+    if marked and weasyprint_skip_allowed() and not _weasyprint_works():
+        skip = pytest.mark.skip(reason="WeasyPrint/Pango nicht verfügbar – läuft in Docker/CI")
         for item in marked:
             item.add_marker(skip)
