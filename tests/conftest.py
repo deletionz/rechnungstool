@@ -1,3 +1,6 @@
+import contextlib
+import io
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -87,3 +90,30 @@ def auth_client(client, setup_payload):
     assert r.status_code == 303, r.text
     client.headers["X-CSRF-Token"] = session_csrf_token(client.cookies.get("rt_session"))
     return client
+
+
+_WEASYPRINT_OK: bool | None = None
+
+
+def _weasyprint_works() -> bool:
+    """Detect once whether WeasyPrint (and its Pango libraries) can really render."""
+    global _WEASYPRINT_OK
+    if _WEASYPRINT_OK is None:
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):  # WeasyPrint prints a long hint
+                import weasyprint
+
+                weasyprint.HTML(string="<p>x</p>").write_pdf()
+            _WEASYPRINT_OK = True
+        except Exception:
+            _WEASYPRINT_OK = False
+    return _WEASYPRINT_OK
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip tests marked `requires_weasyprint` where WeasyPrint cannot render."""
+    marked = [i for i in items if i.get_closest_marker("requires_weasyprint")]
+    if marked and not _weasyprint_works():
+        skip = pytest.mark.skip(reason="WeasyPrint/Pango nicht verfügbar – läuft in Docker/CI")
+        for item in marked:
+            item.add_marker(skip)

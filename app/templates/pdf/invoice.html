@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>{{ "Stornorechnung" if doc.kind == "cancellation" else "Rechnung" }} {{ doc.number }}</title>
+<style>
+  @page {
+    size: A4;
+    margin: 18mm 18mm 38mm 18mm;
+    @bottom-left {
+      content: element(footer);
+    }
+  }
+  body { font-family: "DejaVu Sans", Helvetica, Arial, sans-serif; font-size: 9.5pt; color: #222; line-height: 1.4; }
+  .footer { position: running(footer); font-size: 7.5pt; color: #555; border-top: 0.5pt solid #999; padding-top: 2mm; width: 174mm; }
+  .footer table { width: 100%; border-collapse: collapse; }
+  .footer td { vertical-align: top; padding-right: 4mm; }
+  .header { overflow: hidden; margin-bottom: 12mm; }
+  .logo { float: right; max-height: 22mm; max-width: 60mm; }
+  .sender { font-size: 7.5pt; color: #555; border-bottom: 0.5pt solid #999; padding-bottom: 1mm; margin-bottom: 3mm; display: inline-block; }
+  .recipient { min-height: 30mm; }
+  .meta { float: right; width: 62mm; margin-top: -30mm; }
+  .meta table { width: 100%; border-collapse: collapse; }
+  .meta td { padding: 0.6mm 0; }
+  .meta td:last-child { text-align: right; }
+  h1 { font-size: 17pt; margin: 8mm 0 4mm; }
+  table.items { width: 100%; border-collapse: collapse; margin-top: 4mm; }
+  table.items th { text-align: left; border-bottom: 0.8pt solid #222; padding: 1.5mm 1mm; font-size: 8.5pt; }
+  table.items td { padding: 1.8mm 1mm; border-bottom: 0.4pt solid #ccc; vertical-align: top; }
+  .num { text-align: right; white-space: nowrap; }
+  table.items tr { page-break-inside: avoid; }
+  tr.total td { font-weight: bold; font-size: 11pt; border-top: 0.8pt solid #222; border-bottom: none; padding-top: 3mm; }
+  .notes { margin-top: 8mm; }
+  .notes p { margin: 1.5mm 0; }
+</style>
+</head>
+<body>
+{% set c = doc.company %}
+{% set k = doc.customer %}
+{% set is_storno = doc.kind == "cancellation" %}
+
+<div class="header">
+  {% if logo_uri %}<img class="logo" src="{{ logo_uri }}" alt="">{% endif %}
+  <div class="sender">{{ c.company_name }} · {{ c.street }} · {{ c.zip_code }} {{ c.city }}</div>
+  <div class="recipient">
+    {% if k.company %}<div>{{ k.company }}</div>{% endif %}
+    {% if k.name %}<div>{{ k.name }}</div>{% endif %}
+    <div>{{ k.street }}</div>
+    <div>{{ k.zip_code }} {{ k.city }}</div>
+    {% if k.country %}<div>{{ k.country }}</div>{% endif %}
+  </div>
+</div>
+
+<div class="meta">
+  <table>
+    <tr><td>{{ "Stornonummer" if is_storno else "Rechnungsnummer" }}</td><td>{{ doc.number }}</td></tr>
+    <tr><td>Rechnungsdatum</td><td>{{ doc.invoice_date|date_de }}</td></tr>
+    {% if doc.delivery_date != doc.invoice_date %}
+    <tr><td>Lieferdatum</td><td>{{ doc.delivery_date|date_de }}</td></tr>
+    {% endif %}
+  </table>
+</div>
+
+<h1>{{ "Stornorechnung" if is_storno else "Rechnung" }}</h1>
+
+{% if is_storno and doc.cancels_number %}
+<p>Stornorechnung zu Rechnung {{ doc.cancels_number }} vom {{ doc.cancels_date|date_de }}</p>
+{% endif %}
+{% if doc.delivery_date == doc.invoice_date %}
+<p>Lieferdatum entspricht Rechnungsdatum</p>
+{% endif %}
+
+<table class="items">
+  <thead>
+    <tr>
+      <th>Pos.</th><th>Beschreibung</th><th class="num">Menge</th><th>Einheit</th>
+      <th class="num">Einzelpreis</th><th class="num">Gesamt</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for line in doc.lines %}
+    <tr>
+      <td>{{ loop.index }}</td>
+      <td>{{ line.description }}</td>
+      <td class="num">{{ line.quantity|qty }}</td>
+      <td>{{ line.unit }}</td>
+      <td class="num">{{ line.unit_price|eur }}</td>
+      <td class="num">{{ line.line_total|eur }}</td>
+    </tr>
+    {% endfor %}
+    {% if doc.shipping_amount != 0 %}
+    <tr>
+      <td></td>
+      <td colspan="4">{{ doc.shipping_name or "Versand" }}</td>
+      <td class="num">{{ doc.shipping_amount|eur }}</td>
+    </tr>
+    {% endif %}
+    <tr class="total">
+      <td colspan="5">Gesamtbetrag</td>
+      <td class="num">{{ doc.total|eur }}</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="notes">
+  <p>Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.</p>
+  {% if not is_storno %}
+  <p>Bitte überweisen Sie den Betrag zahlbar bis {{ doc.due_date|date_de }} auf das unten genannte Konto.</p>
+  {% endif %}
+</div>
+
+<div class="footer">
+  <table>
+    <tr>
+      <td>
+        <strong>{{ c.company_name }}</strong><br>
+        {% if c.owner_name %}{{ c.owner_name }}<br>{% endif %}
+        {{ c.street }}<br>{{ c.zip_code }} {{ c.city }}
+      </td>
+      <td>
+        {% if c.tax_number %}Steuernummer: {{ c.tax_number }}<br>{% endif %}
+        {% if c.vat_id %}USt-IdNr.: {{ c.vat_id }}<br>{% endif %}
+        {% if c.email %}{{ c.email }}<br>{% endif %}
+        {% if c.phone %}{{ c.phone }}{% endif %}
+      </td>
+      <td>
+        {% if c.bank_holder %}Kontoinhaber: {{ c.bank_holder }}<br>{% endif %}
+        IBAN: {{ c.iban }}<br>
+        {% if c.bic %}BIC: {{ c.bic }}<br>{% endif %}
+        {% if c.bank_name %}{{ c.bank_name }}{% endif %}
+      </td>
+    </tr>
+  </table>
+</div>
+</body>
+</html>
