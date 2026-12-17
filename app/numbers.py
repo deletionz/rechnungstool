@@ -1,7 +1,7 @@
 import re
 from decimal import ROUND_HALF_UP, Decimal
 
-_COMMA_FORM = re.compile(r"-?[0-9]+(,[0-9]+)?")
+_COMMA_FORM = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]+)?")
 _DOT_FORM = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 
 
@@ -17,10 +17,9 @@ def parse_decimal(raw: str | None, *, allow_empty: bool = False) -> Decimal | No
             return None
         raise ValueError("Ungültige Zahl")
     if "," in text:
-        text = text.replace(".", "")
         if not _COMMA_FORM.fullmatch(text):
             raise ValueError("Ungültige Zahl")
-        text = text.replace(",", ".")
+        text = text.replace(".", "").replace(",", ".")
     elif not _DOT_FORM.fullmatch(text):
         raise ValueError("Ungültige Zahl")
     return Decimal(text)
