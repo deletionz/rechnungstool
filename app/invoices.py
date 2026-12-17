@@ -29,6 +29,7 @@ LINE_FIELDS = frozenset(
     }
 )  # fmt: skip
 DELETED_ARTICLE_HINT = "Artikel gelöscht – bitte Preis von Hand setzen"
+NOT_PRINT_HINT = "Artikel ist kein Druckprodukt mehr – bitte Preis von Hand setzen"
 
 
 class DraftError(ValueError):
@@ -86,18 +87,23 @@ def set_shipping(
 ) -> None:
     """Select a shipping method (name and amount are copied) and optionally override the amount."""
     require_draft(invoice)
-    if method is not None and method.id != invoice.shipping_method_id:
-        invoice.shipping_method_id = method.id
-        invoice.shipping_name = method.name
-        invoice.shipping_amount = method.price
-    elif method is None:
+    old_amount = invoice.shipping_amount
+    if method is None:
         invoice.shipping_method_id = None
         invoice.shipping_name = ""
         invoice.shipping_amount = _ZERO
+    elif method.id != invoice.shipping_method_id:
+        invoice.shipping_method_id = method.id
+        invoice.shipping_name = method.name
+        invoice.shipping_amount = method.price
+        # The form always prefills the old amount: only a different value is a deliberate override.
+        if amount is not None and amount != old_amount:
+            invoice.shipping_amount = amount
+        db.commit()
+        return
     if amount is not None:
         invoice.shipping_amount = amount
     db.commit()
-
 
 def _next_position(db: Session, invoice: Invoice) -> int:
     last = db.scalars(
@@ -198,6 +204,11 @@ def compute_line(db: Session, line: InvoiceLine, client: "BambuddyClient | None"
         return None
 
 
+def article_is_not_print(db: Session, line: InvoiceLine) -> bool:
+    article = db.get(Article, line.article_id) if line.article_id else None
+    return article is not None and article.kind != "print"
+
+
 def _price_line(db: Session, line: InvoiceLine, client: "BambuddyClient | None") -> DraftLine:
     unit_price: Decimal | None = None
     profit: Decimal | None = None
@@ -211,6 +222,8 @@ def _price_line(db: Session, line: InvoiceLine, client: "BambuddyClient | None")
             unit_price = line.manual_price  # hand price set after the article is gone
         elif line.article_id is None:
             problem = DELETED_ARTICLE_HINT
+        elif article_is_not_print(db, line):
+            problem = NOT_PRINT_HINT
         else:
             problem = "Kein Filamentpreis hinterlegt – bitte Preis von Hand setzen"
     elif line.kind == "fixed":

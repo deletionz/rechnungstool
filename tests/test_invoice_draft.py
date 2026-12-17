@@ -372,3 +372,56 @@ def test_bad_customer_and_article_ids_rejected(auth_client):
         f"/rechnungen/{iid}/positionen/artikel", data={"article_id": "999", "quantity": "1"}
     )
     assert r.status_code == 422
+
+
+def test_switching_shipping_method_uses_new_price_despite_prefilled_amount(auth_client):
+    with SessionLocal() as db:
+        db.add_all([
+            ShippingMethod(name="Päckchen", price=D("4.19"), is_default=True),
+            ShippingMethod(name="Paket", price=D("6.99")),
+        ])  # fmt: skip
+        db.commit()
+        other = db.query(ShippingMethod).filter_by(name="Paket").one().id
+    iid = _new_draft(auth_client)
+    page = auth_client.get(f"/rechnungen/{iid}").text
+    assert 'name="shipping_amount"' in page and 'value="4,19"' in page
+    data = {"payment_days": "14", "shipping_method_id": str(other), "shipping_amount": "4,19"}
+    assert auth_client.post(f"/rechnungen/{iid}/kopf", data=data, follow_redirects=False).status_code == 303
+    with SessionLocal() as db:
+        inv = db.get(Invoice, iid)
+        assert (inv.shipping_name, inv.shipping_amount) == ("Paket", D("6.99"))
+    # same method, changed amount = override
+    data["shipping_amount"] = "5"
+    auth_client.post(f"/rechnungen/{iid}/kopf", data=data, follow_redirects=False)
+    with SessionLocal() as db:
+        assert db.get(Invoice, iid).shipping_amount == D("5.00")
+
+
+def test_no_literal_powershell_escape_in_pages(auth_client):
+    for path in ("/rechnungen", f"/rechnungen/{_new_draft(auth_client)}"):
+        text = auth_client.get(path).text
+        assert "`n" not in text and "htmx-config" in text
+
+
+def test_print_line_with_article_turned_fixed_has_accurate_hint(auth_client):
+    with SessionLocal() as db:
+        art = _print_article(db)
+        inv = create_draft(db, NOW)
+        add_line_from_article(db, inv, art, 1)
+        art.kind = "fixed"
+        db.commit()
+        totals = draft_totals(db, inv, None)
+        assert "kein Druckprodukt" in totals.lines[0].problem
+
+
+def test_line_update_on_missing_or_final_gives_error_partial(auth_client):
+    iid = _new_draft(auth_client)
+    r = auth_client.post(f"/rechnungen/{iid}/positionen/999", data={"quantity": "1"})
+    assert r.status_code == 404 and "<p class=\"error\"" in r.text and "<html" not in r.text
+    with SessionLocal() as db:
+        line = add_free_line(db, db.get(Invoice, iid), "X", "Stück", 1, D("1"))
+        lid = line.id
+        db.get(Invoice, iid).status = "open"
+        db.commit()
+    r = auth_client.post(f"/rechnungen/{iid}/positionen/{lid}", data={"description": "X", "quantity": "1"})
+    assert r.status_code == 409 and "kein Entwurf" in r.text

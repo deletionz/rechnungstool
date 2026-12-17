@@ -3,7 +3,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Path, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -21,8 +21,15 @@ from app.invoices import (
     update_line,
 )
 from app.models import Article, Customer, Invoice, InvoiceLine, ShippingMethod, User
-from app.numbers import format_decimal, format_eur, parse_amount, parse_int
-from app.routes.articles import UNITS, _percent, _plain
+from app.numbers import (
+    UNITS,
+    format_decimal,
+    format_eur,
+    parse_amount,
+    parse_int,
+    percent,
+    plain,
+)
 from app.templating import render
 
 router = APIRouter()
@@ -71,9 +78,9 @@ def _parse_date(raw: str) -> date | None:
 def _line_values(line: InvoiceLine) -> dict:
     return {
         "description": line.description, "unit": line.unit, "quantity": str(line.quantity),
-        "wear": _percent(line.wear), "profit": _percent(line.profit),
-        "discount": _percent(line.discount), "consumables": _plain(line.consumables),
-        "manual_price": _plain(line.manual_price),
+        "wear": percent(line.wear), "profit": percent(line.profit),
+        "discount": percent(line.discount), "consumables": plain(line.consumables),
+        "manual_price": plain(line.manual_price),
         "rounding_enabled": line.rounding_enabled,
     }  # fmt: skip
 
@@ -84,7 +91,7 @@ def _header_values(invoice: Invoice) -> dict:
         "delivery_date": invoice.delivery_date.isoformat() if invoice.delivery_date else "",
         "payment_days": str(invoice.payment_days),
         "shipping_method_id": "" if invoice.shipping_method_id is None else str(invoice.shipping_method_id),
-        "shipping_amount": _plain(invoice.shipping_amount),
+        "shipping_amount": plain(invoice.shipping_amount),
     }  # fmt: skip
 
 
@@ -270,10 +277,19 @@ def line_update(
     consumables: str = Form(""), manual_price: str = Form(""), rounding_enabled: str = Form(""),
     user: User = Depends(require_user), db: Session = Depends(get_db),
 ) -> Response:  # fmt: skip
-    invoice = _get_draft(db, invoice_id)
+    invoice = db.get(Invoice, invoice_id)
     line = db.get(InvoiceLine, line_id)
-    if line is None or line.invoice_id != invoice.id:
-        raise HTTPException(status_code=404, detail="Position nicht gefunden")
+    problem = None
+    if invoice is None or line is None or line.invoice_id != invoice.id:
+        problem = (404, "Position nicht gefunden – bitte die Seite neu laden.")
+    elif invoice.status != "draft":
+        problem = (409, "Diese Rechnung ist kein Entwurf mehr – bitte die Seite neu laden.")
+    if problem is not None:  # small partial so htmx shows the message in place
+        return HTMLResponse(
+            f'<div id="line-{line_id}-status" class="line-status">'
+            f'<p class="error" role="alert">{problem[1]}</p></div>',
+            status_code=problem[0],
+        )
     form = {k: v.strip() for k, v in locals().items() if k in (
         "description", "unit", "quantity", "wear", "profit", "discount", "consumables",
         "manual_price", "rounding_enabled",

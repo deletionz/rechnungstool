@@ -14,13 +14,20 @@ from app.filaments import (
     list_filaments,
 )
 from app.models import Accessory, Article, ArticleAccessory, LocalFilament, User
-from app.numbers import format_decimal, format_eur, parse_amount, parse_int
+from app.numbers import (
+    UNITS,
+    format_decimal,
+    format_eur,
+    parse_amount,
+    parse_int,
+    percent,
+    plain,
+)
 from app.pricing import profit_eur
 from app.templating import render
 
 router = APIRouter()
 
-UNITS = ("Stück", "Stunde", "pauschal")
 _int = parse_int
 _dec = parse_amount
 OVERRIDES = (("wear", "Verschleiß"), ("profit", "Gewinn"), ("discount", "Rabatt"))
@@ -28,14 +35,6 @@ STR_FIELDS = (
     "kind", "name", "unit", "fixed_price", "grams", "print_minutes", "labor_minutes",
     "pieces_per_plate", "filament", "wear", "profit", "discount", "consumables", "manual_price",
 )  # fmt: skip
-
-
-def _plain(value: Decimal | None) -> str:
-    return "" if value is None else format(value.normalize(), "f").replace(".", ",")
-
-
-def _percent(value: Decimal | None) -> str:
-    return "" if value is None else _plain(value * 100)
 
 
 def article_form(
@@ -180,13 +179,13 @@ def _raw_from_article(db: Session, a: Article) -> dict:
     filament = f"{a.filament_source}:{a.filament_ref}" if a.filament_source and a.filament_ref else ""
     return {
         "kind": a.kind, "name": a.name, "unit": a.unit,
-        "fixed_price": _plain(a.fixed_price), "grams": _plain(a.grams),
+        "fixed_price": plain(a.fixed_price), "grams": plain(a.grams),
         "print_minutes": "" if a.print_minutes is None else str(a.print_minutes),
         "labor_minutes": "" if a.labor_minutes is None else str(a.labor_minutes),
         "pieces_per_plate": "" if a.pieces_per_plate is None else str(a.pieces_per_plate),
         "filament": filament,
-        "wear": _percent(a.wear), "profit": _percent(a.profit), "discount": _percent(a.discount),
-        "consumables": _plain(a.consumables), "manual_price": _plain(a.manual_price),
+        "wear": percent(a.wear), "profit": percent(a.profit), "discount": percent(a.discount),
+        "consumables": plain(a.consumables), "manual_price": plain(a.manual_price),
         "rounding_enabled": a.rounding_enabled,
         "bom": [(str(i), str(q)) for i, q in bom],
     }  # fmt: skip
