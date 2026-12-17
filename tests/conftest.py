@@ -12,6 +12,19 @@ TEST_USERNAME = "erika"
 TEST_PASSWORD = "geheimes-passwort-1"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_bambuddy_caches():
+    """The Bambuddy catalog and media-token caches live in the process: reset them per test."""
+    from app.bambuddy import reset_runtime_state
+    from app.filaments import clear_catalog_cache
+
+    clear_catalog_cache()
+    reset_runtime_state()
+    yield
+    clear_catalog_cache()
+    reset_runtime_state()
+
+
 @pytest.fixture
 def config(tmp_path):
     return Config(data_dir=tmp_path, tz="Europe/Berlin")
@@ -38,7 +51,7 @@ def setup_payload() -> dict[str, str]:
         "password2": TEST_PASSWORD,
         "company_name": "Muster 3D-Druck",
         "owner_name": "Erika Mustermann",
-        "street": "Musterstraße 1",
+        "street": "MusterstraÃŸe 1",
         "zip_code": "12345",
         "city": "Musterstadt",
         "tax_number": "12/345/67890",
@@ -142,6 +155,6 @@ def pytest_collection_modifyitems(config, items):
     """Skip tests marked `requires_weasyprint` where WeasyPrint cannot render."""
     marked = [i for i in items if i.get_closest_marker("requires_weasyprint")]
     if marked and not _weasyprint_works():
-        skip = pytest.mark.skip(reason="WeasyPrint/Pango nicht verfügbar – läuft in Docker/CI")
+        skip = pytest.mark.skip(reason="WeasyPrint/Pango nicht verfÃ¼gbar â€“ lÃ¤uft in Docker/CI")
         for item in marked:
             item.add_marker(skip)

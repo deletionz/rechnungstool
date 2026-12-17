@@ -1,4 +1,5 @@
 import os
+import shutil
 from decimal import Decimal
 from pathlib import Path
 
@@ -8,7 +9,16 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
+from app.bambuddy import (
+    BambuddyClient,
+    BambuddyError,
+    mask_api_key,
+    normalize_base_url,
+    reset_runtime_state,
+    thumbnail_cache_dir,
+)
 from app.db import get_db
+from app.filaments import clear_catalog_cache
 from app.models import LocalFilament, ShippingMethod, User
 from app.numbers import parse_decimal
 from app.pricing import RoundingMode
@@ -71,6 +81,7 @@ def _display_values(s) -> dict[str, str]:
         values[field] = _plain(number * 100 if is_percent else number)
     values["rounding_mode"] = s.rounding_mode
     values["payment_days"] = str(s.payment_days)
+    values["bambuddy_url"] = s.bambuddy_url
     return values
 
 
@@ -81,6 +92,7 @@ def _page(
     status_code: int = 200,
     values: dict[str, str] | None = None,
     errors: dict[str, str] | None = None,
+    bambuddy_test: tuple[bool, str] | None = None,
 ) -> Response:
     s = get_settings(db)
     merged = _display_values(s)
@@ -94,6 +106,8 @@ def _page(
         errors=errors or {},
         saved=request.query_params.get("saved"),
         iban_masked=mask_iban(s.iban),
+        bambuddy_key_masked=mask_api_key(s.bambuddy_api_key),
+        bambuddy_test=bambuddy_test,
         has_logo=bool(s.logo_filename),
         logo_version=s.logo_filename or "",
         filaments=db.scalars(select(LocalFilament).order_by(LocalFilament.id)).all(),
@@ -168,6 +182,83 @@ def update_bank(
     s.bic, s.bank_name = bic.strip(), bank_name.strip()
     db.commit()
     return _saved("bank")
+
+
+MAX_KEY_LENGTH = 200
+
+
+def _check_bambuddy_form(url_raw: str, key_raw: str) -> tuple[str, str, dict[str, str]]:
+    """(normalized URL, new key or "", errors). A blank URL is valid (= Bambuddy off)."""
+    errors: dict[str, str] = {}
+    url = ""
+    if url_raw.strip():
+        try:
+            url = normalize_base_url(url_raw)
+        except ValueError as exc:
+            errors["bambuddy_url"] = str(exc)
+    key = key_raw.strip()
+    if key and (len(key) > MAX_KEY_LENGTH or any(c.isspace() or ord(c) < 32 for c in key)):
+        errors["bambuddy_api_key"] = "Bitte den Key ohne Leerzeichen und Zeilenumbrüche einfügen."
+    return url, key, errors
+
+
+@router.post("/einstellungen/bambuddy")
+def update_bambuddy(
+    request: Request,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    bambuddy_url: str = Form(""),
+    bambuddy_api_key: str = Form(""),
+) -> Response:
+    url, key, errors = _check_bambuddy_form(bambuddy_url, bambuddy_api_key)
+    if errors:  # the key is never sent back to the page
+        return _page(request, db, user, 422, {"bambuddy_url": bambuddy_url.strip()}, errors)
+    s = get_settings(db)
+    if url != s.bambuddy_url:  # another Bambuddy: its archive ids are different pictures
+        shutil.rmtree(thumbnail_cache_dir(request.app.state.config.data_dir), ignore_errors=True)
+    s.bambuddy_url = url
+    if key:  # an empty field keeps the saved key
+        s.bambuddy_api_key = key
+    db.commit()
+    clear_catalog_cache()
+    reset_runtime_state()
+    return _saved("bambuddy")
+
+
+@router.post("/einstellungen/bambuddy/key-entfernen")
+def remove_bambuddy_key(
+    user: User = Depends(require_user), db: Session = Depends(get_db)
+) -> Response:
+    get_settings(db).bambuddy_api_key = ""
+    db.commit()
+    clear_catalog_cache()
+    reset_runtime_state()
+    return _saved("bambuddy")
+
+
+@router.post("/einstellungen/bambuddy/test")
+def check_bambuddy(
+    request: Request,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    bambuddy_url: str = Form(""),
+    bambuddy_api_key: str = Form(""),
+) -> Response:
+    """Try the form values (a blank key field means the saved key); nothing is saved."""
+    url, key, errors = _check_bambuddy_form(bambuddy_url, bambuddy_api_key)
+    if not url and "bambuddy_url" not in errors:
+        errors["bambuddy_url"] = "Bitte zuerst die Adresse von Bambuddy angeben."
+    key = key or get_settings(db).bambuddy_api_key.strip()
+    if not key and "bambuddy_api_key" not in errors:
+        errors["bambuddy_api_key"] = "Bitte einen API-Key angeben."
+    values = {"bambuddy_url": bambuddy_url.strip()}
+    if errors:
+        return _page(request, db, user, 422, values, errors)
+    try:
+        result = (True, BambuddyClient(url, key).test_connection())
+    except BambuddyError as exc:
+        result = (False, str(exc))
+    return _page(request, db, user, 200, values, bambuddy_test=result)
 
 
 @router.post("/einstellungen/kalkulation")

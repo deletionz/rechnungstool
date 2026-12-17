@@ -4,6 +4,7 @@
 <h1>Rechnung finalisieren</h1>
 <section class="card narrow">
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if bambuddy_note %}<p class="hint" role="status">{{ bambuddy_note }}</p>{% endif %}
   <dl class="calc">
     <dt>Kunde</dt><dd>{{ customer.name if customer else "– kein Kunde gewählt –" }}</dd>
     <dt>Positionen</dt><dd>{{ totals.lines|length }}</dd>

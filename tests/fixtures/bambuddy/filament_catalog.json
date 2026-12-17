@@ -1,0 +1,26 @@
+[
+  {
+    "id": 7,
+    "name": "Muster PLA Weiß",
+    "type": "PLA",
+    "brand": "Musterfila",
+    "color": "#FFFFFF",
+    "cost_per_kg": 22.9
+  },
+  {
+    "id": 8,
+    "name": "Muster PETG Grau",
+    "type": "PETG",
+    "brand": null,
+    "color": "#808080",
+    "cost_per_kg": 26
+  },
+  {
+    "id": 9,
+    "name": "Muster ohne Preis",
+    "type": "TPU",
+    "brand": null,
+    "color": null,
+    "cost_per_kg": null
+  }
+]

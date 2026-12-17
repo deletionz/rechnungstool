@@ -2,6 +2,7 @@
 {% block title %}Artikel – Rechnungstool{% endblock %}
 {% block content %}
 <h1>Artikel</h1>
+{% if bambuddy_note %}<p class="hint" role="status">{{ bambuddy_note }}</p>{% endif %}
 <section class="card">
   <a href="/artikel/neu" class="button primary">Neuer Artikel</a>
 </section>

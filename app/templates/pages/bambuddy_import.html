@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "partials/settings_fields.html" import field with context %}
+{% block title %}Aus Bambuddy übernehmen – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Aus Bambuddy übernehmen</h1>
+<p class="hint">Dieses Archiv ist noch kein Produkt. Lege ein neues Produkt an oder ordne das Archiv
+   einem vorhandenen Produkt zu.</p>
+
+<section class="card">
+  <h2>Neues Produkt</h2>
+  <form method="post" action="/bambuddy/import/{{ archive_id }}/neu">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="kind" value="print">
+    <input type="hidden" name="unit" value="Stück">
+    <input type="hidden" name="rechnung" value="{{ invoice.id if invoice else '' }}">
+    <input type="hidden" name="content_hash" value="{{ meta.content_hash }}">
+    <input type="hidden" name="filament_type" value="{{ meta.filament_type }}">
+    <input type="hidden" name="filament_color" value="{{ meta.filament_color }}">
+    <div hx-post="/artikel/calc" hx-trigger="input changed delay:300ms, change delay:300ms"
+         hx-include="closest form" hx-target="#calc-result" hx-swap="outerHTML">
+      {{ field("name", "Name", required=true) }}
+      {{ field("grams", "Gewicht je Platte", inputmode="decimal", suffix="g") }}
+      {{ field("print_minutes", "Druckzeit je Platte", inputmode="numeric", suffix="Minuten") }}
+      {{ field("labor_minutes", "Arbeitszeit je Platte", inputmode="numeric", suffix="Minuten") }}
+      {{ field("pieces_per_plate", "Stück pro Platte", inputmode="numeric", required=true) }}
+      <label>Filament
+        <select name="filament">
+          {% if not filaments %}<option value="">Kein Filament angelegt</option>{% endif %}
+          {% if filaments and not selected_filament %}<option value="" selected>– bitte wählen –</option>{% endif %}
+          {% for f in filaments %}
+          {% set val = f.source ~ ":" ~ f.ref %}
+          <option value="{{ val }}" {% if val == selected_filament %}selected{% endif %}>{{ f.name }} ({{ format_eur(f.price_per_kg) }}/kg)</option>
+          {% endfor %}
+        </select>
+        {% if errors.get("filament") %}<span class="error" role="alert">{{ errors["filament"] }}</span>{% endif %}
+      </label>
+      {% if filament_note %}<p class="hint">{{ filament_note }}</p>{% endif %}
+      <h3>Kalkulation</h3>
+      {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}
+    </div>
+    <p class="hint">Verschleiß, Rabatt, Zubehör und weitere Einstellungen lassen sich später am Artikel ändern.</p>
+    <button type="submit" class="primary">{{ "Produkt anlegen und zur Rechnung hinzufügen" if invoice else "Produkt anlegen" }}</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Vorhandenem Produkt zuordnen</h2>
+  {% if assign_error %}<p class="error" role="alert">{{ assign_error }}</p>{% endif %}
+  {% if meta.content_hash %}
+  <form method="post" action="/bambuddy/import/{{ archive_id }}/zuordnen">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="rechnung" value="{{ invoice.id if invoice else '' }}">
+    <input type="hidden" name="content_hash" value="{{ meta.content_hash }}">
+    <input type="hidden" name="name" value="{{ values.get('name', '') }}">
+    <input type="hidden" name="grams" value="{{ values.get('grams', '') }}">
+    <input type="hidden" name="print_minutes" value="{{ values.get('print_minutes', '') }}">
+    <input type="hidden" name="filament_type" value="{{ meta.filament_type }}">
+    <input type="hidden" name="filament_color" value="{{ meta.filament_color }}">
+    <label>Produkt
+      <select name="article_id">
+        <option value="">– bitte wählen –</option>
+        {% for a in articles %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit">Zuordnen{% if invoice %} und zur Rechnung hinzufügen{% endif %}</button>
+  </form>
+  {% else %}
+  <p class="hint">Dieses Archiv hat keine Kennung (Hash) und lässt sich nicht zuordnen.</p>
+  {% endif %}
+</section>
+
+<p>{% if invoice %}<a href="/bambuddy/archive?rechnung={{ invoice.id }}">Zurück zur Auswahl</a>{% else %}<a href="/bambuddy/archive">Zurück zur Auswahl</a>{% endif %}</p>
+{% endblock %}

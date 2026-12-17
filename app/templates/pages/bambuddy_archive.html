@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Aus Bambuddy – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Aus Bambuddy</h1>
+<p class="hint">Druckarchiv von Bambuddy. Ein Archiv wird zu einem Produkt mit Gewicht und Druckzeit;
+   beim nächsten Mal wird es wiedererkannt.</p>
+<ul class="list tiles">
+  {% include "partials/bambuddy_archives.html" %}
+</ul>
+<p>
+  {% if invoice %}<a href="/rechnungen/{{ invoice.id }}">Zurück zum Entwurf</a>{% else %}<a href="/artikel">Zurück zu den Artikeln</a>{% endif %}
+</p>
+{% endblock %}

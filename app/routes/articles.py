@@ -6,8 +6,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
+from app.bambuddy import BambuddyClient, bambuddy_note, get_bambuddy_client
 from app.db import get_db
 from app.filaments import (
+    FilamentOption,
     NoFilamentPrice,
     article_price,
     default_local_filament,
@@ -54,7 +56,12 @@ def article_form(
 
 
 def _parse(
-    db: Session, raw: dict, *, require_name: bool, article: Article | None = None
+    db: Session,
+    raw: dict,
+    *,
+    require_name: bool,
+    article: Article | None = None,
+    client: BambuddyClient | None = None,
 ) -> tuple[dict, dict[str, str]]:
     """Validate form input. Returns (parsed values for the model/calculation, errors)."""
     errors: dict[str, str] = {}
@@ -112,6 +119,10 @@ def _parse(
                 fil = db.get(LocalFilament, int(ref))
                 if fil is not None:
                     fname, price = fil.name, fil.price_per_kg
+            if source == "bambuddy" and client is not None:
+                for option in list_filaments(db, client)[0]:
+                    if (option.source, option.ref) == (source, ref):
+                        fname, price = option.name, option.price_per_kg
             if (
                 price is None
                 and article is not None
@@ -148,17 +159,19 @@ def _parse(
     return parsed, errors
 
 
-def _calc_context(db: Session, raw: dict, article: Article | None = None) -> dict:
+def _calc_context(
+    db: Session, raw: dict, article: Article | None = None, client: BambuddyClient | None = None
+) -> dict:
     """Context for partials/calc_result.html. Uses the same resolver as saved articles."""
     if raw["kind"] == "fixed":
         return {"info": "Keine Kalkulation bei Festpreis-Artikeln."}
-    parsed, errors = _parse(db, raw, require_name=False, article=article)
+    parsed, errors = _parse(db, raw, require_name=False, article=article, client=client)
     if errors:
         return {"errors": sorted(set(errors.values()))}
     transient = Article()  # never added to the session
     _apply(transient, parsed)
     try:
-        result = article_price(db, transient, None, bom=parsed["bom"])
+        result = article_price(db, transient, client, bom=parsed["bom"])
     except NoFilamentPrice as exc:
         return {"errors": [str(exc)]}
     return {"result": result, "profit_eur": profit_eur(result, 1)}
@@ -191,9 +204,25 @@ def _raw_from_article(db: Session, a: Article) -> dict:
     }  # fmt: skip
 
 
-def _form_page(request, user, db, raw, errors, article, status_code=200, calc=None) -> Response:
-    filaments, note = list_filaments(db, None)
+def _form_page(
+    request, user, db, raw, errors, article, client, status_code=200, calc=None
+) -> Response:
+    filaments, note = list_filaments(db, client)
     selected = raw["filament"]
+    if selected.startswith("bambuddy:") and all(
+        f"{f.source}:{f.ref}" != selected for f in filaments
+    ):  # keep a stored Bambuddy filament selectable while Bambuddy is away
+        name = article.filament_name if article is not None else None
+        price = article.filament_price_per_kg if article is not None else None
+        if (
+            article is not None
+            and f"{article.filament_source}:{article.filament_ref}" == selected
+            and price is not None
+        ):
+            filaments = [
+                FilamentOption("bambuddy", selected.partition(":")[2], f"{name or 'Bambuddy-Filament'} (gespeichert)", price),
+                *filaments,
+            ]  # fmt: skip
     if (
         not selected
         and article is None
@@ -208,7 +237,7 @@ def _form_page(request, user, db, raw, errors, article, status_code=200, calc=No
         user=user, values=values, errors=errors, article=article, filaments=filaments,
         filament_note=note, selected_filament=selected, accessories=accessories, bom_rows=rows,
         rounding_enabled=raw["rounding_enabled"], units=UNITS,
-        calc=calc if calc is not None else _calc_context(db, raw, article),
+        calc=calc if calc is not None else _calc_context(db, raw, article, client),
         format_eur=format_eur, format_decimal=format_decimal,
     )  # fmt: skip
 
@@ -243,7 +272,10 @@ def _save_bom(db: Session, article: Article, parsed: dict) -> None:
 
 @router.get("/artikel")
 def article_list(
-    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)
+    request: Request,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     articles = db.scalars(select(Article).order_by(func.lower(Article.name))).all()
     prices: dict[int, str] = {}
@@ -252,21 +284,28 @@ def article_list(
             prices[a.id] = format_eur(a.fixed_price or Decimal("0"))
             continue
         try:
-            prices[a.id] = format_eur(article_price(db, a, None).unit_price)
+            prices[a.id] = format_eur(article_price(db, a, client).unit_price)
         except ValueError:
             prices[a.id] = "–"
     return render(
-        request, "pages/articles.html", user=user, articles=articles, prices=prices
-    )
+        request, "pages/articles.html", user=user, articles=articles, prices=prices,
+        bambuddy_note=bambuddy_note(client),
+    )  # fmt: skip
 
 
 @router.get("/artikel/neu")
 def article_new(
-    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)
+    request: Request,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     raw = {k: "" for k in STR_FIELDS}
     raw.update(kind="print", unit="Stück", pieces_per_plate="1", rounding_enabled=True, bom=[])
-    return _form_page(request, user, db, raw, {}, None, calc={"info": "Werte eingeben, dann erscheint die Kalkulation."})
+    return _form_page(
+        request, user, db, raw, {}, None, client,
+        calc={"info": "Werte eingeben, dann erscheint die Kalkulation."},
+    )  # fmt: skip
 
 
 @router.get("/artikel/stueckliste/zeile")
@@ -287,11 +326,12 @@ def article_calc(
     db: Session = Depends(get_db),
     raw: dict = Depends(article_form),
     article_id: str = Form(""),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     aid = _int(article_id)
     article = db.get(Article, aid) if aid else None
     return render(request, "partials/calc_result.html", user=user, format_eur=format_eur,
-                  format_decimal=format_decimal, **_calc_context(db, raw, article))  # fmt: skip
+                  format_decimal=format_decimal, **_calc_context(db, raw, article, client))  # fmt: skip
 
 
 @router.post("/artikel")
@@ -300,10 +340,11 @@ def article_create(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     raw: dict = Depends(article_form),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
-    parsed, errors = _parse(db, raw, require_name=True)
+    parsed, errors = _parse(db, raw, require_name=True, client=client)
     if errors:
-        return _form_page(request, user, db, raw, errors, None, 422)
+        return _form_page(request, user, db, raw, errors, None, client, 422)
     article = Article()
     _apply(article, parsed)
     db.add(article)
@@ -319,9 +360,10 @@ def article_edit_page(
     request: Request,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     article = _get_article(db, article_id)
-    return _form_page(request, user, db, _raw_from_article(db, article), {}, article)
+    return _form_page(request, user, db, _raw_from_article(db, article), {}, article, client)
 
 
 @router.post("/artikel/{article_id}")
@@ -331,11 +373,12 @@ def article_update(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     raw: dict = Depends(article_form),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     article = _get_article(db, article_id)
-    parsed, errors = _parse(db, raw, require_name=True, article=article)
+    parsed, errors = _parse(db, raw, require_name=True, article=article, client=client)
     if errors:
-        return _form_page(request, user, db, raw, errors, article, 422)
+        return _form_page(request, user, db, raw, errors, article, client, 422)
     _apply(article, parsed)
     _save_bom(db, article, parsed)
     db.commit()

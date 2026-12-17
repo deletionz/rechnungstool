@@ -14,6 +14,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
+from app.bambuddy import BambuddyClient, bambuddy_note, get_bambuddy_client
 from app.db import get_db
 from app.invoices import (
     AlreadyFinalized,
@@ -42,6 +43,7 @@ from app.numbers import (
     format_decimal,
     format_eur,
     parse_amount,
+    parse_decimal,
     parse_int,
     percent,
     plain,
@@ -60,6 +62,7 @@ _CENT = Decimal("0.01")
 MAX_PAYMENT_DAYS = 3650
 MSG_AMOUNT = "Bitte einen Betrag (0 oder mehr) angeben."
 MSG_PERCENT = "Bitte Prozent (0 oder mehr) angeben."
+MAX_HINT_GRAMS = Decimal("1000000")
 
 
 def _get_invoice(db: Session, invoice_id: int) -> Invoice:
@@ -115,14 +118,40 @@ def _header_values(invoice: Invoice) -> dict:
     }  # fmt: skip
 
 
+def _update_hint(request: Request, db: Session) -> dict | None:
+    """Offer to copy Bambuddy's grams/minutes into a product after importing a changed archive.
+
+    The values travel in the query string (`abweichung`, `grams`, `minutes`) of the redirect
+    that follows the import; anything invalid or unknown is ignored.
+    """
+    article_id = parse_int(request.query_params.get("abweichung"))
+    article = db.get(Article, article_id) if article_id else None
+    if article is None or article.kind != "print":
+        return None
+    try:
+        grams = parse_decimal(request.query_params.get("grams"))
+    except ValueError:
+        return None
+    minutes = parse_int(request.query_params.get("minutes"))
+    if minutes is None or not 0 <= grams <= MAX_HINT_GRAMS:
+        return None
+    if grams == article.grams and minutes == article.print_minutes:
+        return None  # already up to date (e.g. page reloaded after updating)
+    return {
+        "article": article, "grams": plain(grams), "minutes": minutes,
+        "old_grams": plain(article.grams) or "–", "old_minutes": article.print_minutes,
+    }  # fmt: skip
+
+
 def _page(
-    request: Request, user: User, db: Session, invoice: Invoice, *, errors: dict | None = None,
-    header: dict | None = None, add_values: dict | None = None, status_code: int = 200,
-) -> Response:
+    request: Request, user: User, db: Session, invoice: Invoice, client: BambuddyClient | None, *,
+    errors: dict | None = None, header: dict | None = None, add_values: dict | None = None,
+    status_code: int = 200,
+) -> Response:  # fmt: skip
     articles = db.scalars(select(Article).order_by(func.lower(Article.name))).all()
     customers = db.scalars(select(Customer).order_by(func.lower(Customer.name))).all()
     shipping = db.scalars(select(ShippingMethod).order_by(ShippingMethod.id)).all()
-    totals = draft_totals(db, invoice, None)
+    totals = draft_totals(db, invoice, client)
     return render(
         request, "pages/invoice_edit.html", status_code,
         user=user, invoice=invoice, totals=totals, errors=errors or {},
@@ -130,6 +159,8 @@ def _page(
         add_values=add_values or {}, articles=articles, customers=customers,
         shipping_methods=shipping, units=UNITS, line_values=_line_values,
         format_eur=format_eur, format_decimal=format_decimal, oob=False,
+        bambuddy_enabled=client is not None, bambuddy_note=bambuddy_note(client),
+        update_hint=_update_hint(request, db),
     )  # fmt: skip
 
 
@@ -176,11 +207,14 @@ class ListRow:
     overdue: bool
 
 
-def _list_row(db: Session, invoice: Invoice, today: date, customers: dict[int, str]) -> ListRow:
+def _list_row(
+    db: Session, invoice: Invoice, today: date, customers: dict[int, str],
+    client: BambuddyClient | None,
+) -> ListRow:  # fmt: skip
     if invoice.status == "draft":
         day = invoice.created_at.date()
         customer = customers.get(invoice.customer_id, "") if invoice.customer_id else ""
-        amount = draft_totals(db, invoice, None).total
+        amount = draft_totals(db, invoice, client).total
     else:
         day = invoice.invoice_date
         snap = invoice.customer_snapshot or {}
@@ -194,11 +228,12 @@ def _list_row(db: Session, invoice: Invoice, today: date, customers: dict[int, s
 def invoice_list(
     request: Request, status: str = "", jahr: str = "",
     user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
     """All invoices, newest first; filters and sums in Python (money is text in SQLite)."""
     today = _now(request).date()
     customers = dict(db.execute(select(Customer.id, Customer.name)).all())
-    rows = [_list_row(db, inv, today, customers) for inv in db.scalars(select(Invoice))]
+    rows = [_list_row(db, inv, today, customers, client) for inv in db.scalars(select(Invoice))]
     rows.sort(key=lambda r: (r.day, r.invoice.seq or 0, r.invoice.id), reverse=True)
     years = sorted({r.day.year for r in rows}, reverse=True)
 
@@ -228,11 +263,12 @@ def invoice_new(user: User = Depends(require_user), db: Session = Depends(get_db
 def invoice_edit(
     invoice_id: Id, request: Request, user: User = Depends(require_user),
     db: Session = Depends(get_db),
-) -> Response:
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:  # fmt: skip
     invoice = _get_invoice(db, invoice_id)
     if invoice.status != "draft":
         return _view_page(request, user, db, invoice)
-    return _page(request, user, db, invoice)
+    return _page(request, user, db, invoice, client)
 
 
 def _view_page(
@@ -323,6 +359,7 @@ def invoice_cancel_confirm(
 def invoice_cancel(
     invoice_id: Id, request: Request, user: User = Depends(require_user),
     db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
     _get_invoice(db, invoice_id)
     config = request.app.state.config
@@ -330,7 +367,7 @@ def invoice_cancel(
     render_pdf = getattr(request.app.state, "pdf_renderer", None) or render_invoice_pdf
     try:
         storno = cancel_invoice(
-            db, invoice_id, now.date(), None, data_dir=config.data_dir, render=render_pdf,
+            db, invoice_id, now.date(), client, data_dir=config.data_dir, render=render_pdf,
             now=now.replace(tzinfo=None),
         )  # fmt: skip
     except InvoiceError as exc:  # already cancelled, a cancellation, a draft, number/file conflict
@@ -371,14 +408,15 @@ def invoice_copy(
 
 
 def _confirm_page(
-    request: Request, user: User, db: Session, invoice: Invoice, error: str | None = None,
-    status_code: int = 200,
+    request: Request, user: User, db: Session, invoice: Invoice, client: BambuddyClient | None,
+    error: str | None = None, status_code: int = 200,
 ) -> Response:  # fmt: skip
     customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
+    totals = draft_totals(db, invoice, client)
     return render(
         request, "pages/invoice_finalize.html", status_code, user=user, invoice=invoice,
-        customer=customer, totals=draft_totals(db, invoice, None), error=error,
-        format_eur=format_eur,
+        customer=customer, totals=totals, error=error, format_eur=format_eur,
+        bambuddy_note=bambuddy_note(client),
     )  # fmt: skip
 
 
@@ -386,43 +424,50 @@ def _confirm_page(
 def invoice_finalize_confirm(
     invoice_id: Id, request: Request, user: User = Depends(require_user),
     db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
     invoice = _get_invoice(db, invoice_id)
     if invoice.status != "draft":
         return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
-    return _confirm_page(request, user, db, invoice)
+    return _confirm_page(request, user, db, invoice, client)
 
 
 @router.post("/rechnungen/{invoice_id}/finalisieren")
 def invoice_finalize(
     invoice_id: Id, request: Request, user: User = Depends(require_user),
     db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
-    _get_invoice(db, invoice_id)
+    invoice = _get_invoice(db, invoice_id)
+    if client is not None and invoice.status == "draft":
+        # Load the filament catalog now, before finalizing takes SQLite's write lock: the
+        # prices below then come from the same (cached) answer, or from the fallback if it fails.
+        draft_totals(db, invoice, client)
+        db.expire_all()  # drop the refreshed fallback prices: finalizing writes them under its lock
     config = request.app.state.config
     now = _now(request)
     render_pdf = getattr(request.app.state, "pdf_renderer", None) or render_invoice_pdf
     try:
         finalize_invoice(
-            db, invoice_id, now.date(), None, data_dir=config.data_dir, render=render_pdf,
+            db, invoice_id, now.date(), client, data_dir=config.data_dir, render=render_pdf,
             now=now.replace(tzinfo=None),
         )  # fmt: skip
     except AlreadyFinalized:  # double tap / second tab: show the result of the first one
         return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
     except InvoiceError as exc:
         invoice = _get_invoice(db, invoice_id)
-        return _confirm_page(request, user, db, invoice, error=str(exc), status_code=422)
+        return _confirm_page(request, user, db, invoice, client, error=str(exc), status_code=422)
     except OperationalError as exc:
         if not _is_busy(exc):
             raise
         log.warning("Finalisieren von Rechnung %s: Datenbank gesperrt", invoice_id)
         invoice = _get_invoice(db, invoice_id)
-        return _confirm_page(request, user, db, invoice, status_code=503, error=MSG_DB_BUSY)
+        return _confirm_page(request, user, db, invoice, client, status_code=503, error=MSG_DB_BUSY)
     except Exception:
         log.exception("Finalisieren von Rechnung %s fehlgeschlagen", invoice_id)
         invoice = _get_invoice(db, invoice_id)
         return _confirm_page(
-            request, user, db, invoice, status_code=500,
+            request, user, db, invoice, client, status_code=500,
             error="Das Finalisieren ist fehlgeschlagen (z. B. beim Erzeugen des PDFs). "
                   "Es wurde nichts gespeichert – bitte später erneut versuchen.",
         )  # fmt: skip
@@ -456,6 +501,7 @@ def invoice_header(
     customer_id: str = Form(""), delivery_date: str = Form(""), payment_days: str = Form(""),
     shipping_method_id: str = Form(""), shipping_amount: str = Form(""),
     user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
     invoice = _get_draft(db, invoice_id)
     header = {
@@ -487,7 +533,7 @@ def invoice_header(
             errors["shipping_method_id"] = "Bitte eine Versandart aus der Liste wählen."
     amount = _cent(parse_amount(header["shipping_amount"], errors, "shipping_amount", MSG_AMOUNT))
     if errors:
-        return _page(request, user, db, invoice, errors=errors, header=header, status_code=422)
+        return _page(request, user, db, invoice, client, errors=errors, header=header, status_code=422)
 
     invoice.customer_id = customer.id if customer else None
     invoice.delivery_date = delivery
@@ -500,6 +546,7 @@ def invoice_header(
 def line_add_article(
     invoice_id: Id, request: Request, article_id: str = Form(""), quantity: str = Form("1"),
     user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
     invoice = _get_draft(db, invoice_id)
     errors: dict[str, str] = {}
@@ -511,7 +558,7 @@ def line_add_article(
     if qty is None or qty < 1:
         errors["article_quantity"] = "Bitte eine ganze Menge ab 1 angeben."
     if errors:
-        return _page(request, user, db, invoice, errors=errors, status_code=422)
+        return _page(request, user, db, invoice, client, errors=errors, status_code=422)
     add_line_from_article(db, invoice, article, qty)
     return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
 
@@ -522,6 +569,7 @@ def line_add_free(
     description: str = Form(""), unit: str = Form("Stück"), quantity: str = Form("1"),
     unit_price: str = Form(""),
     user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
     invoice = _get_draft(db, invoice_id)
     errors: dict[str, str] = {}
@@ -541,8 +589,9 @@ def line_add_free(
         errors["unit_price"] = "Bitte einen Preis angeben."
     if errors:
         return _page(
-            request, user, db, invoice, errors={"free": errors}, add_values=add_values, status_code=422
-        )
+            request, user, db, invoice, client, errors={"free": errors}, add_values=add_values,
+            status_code=422,
+        )  # fmt: skip
     add_free_line(db, invoice, add_values["description"], unit, qty, price)
     return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
 
@@ -584,6 +633,7 @@ def line_update(
     wear: str = Form(""), profit: str = Form(""), discount: str = Form(""),
     consumables: str = Form(""), manual_price: str = Form(""), rounding_enabled: str = Form(""),
     user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
     invoice = db.get(Invoice, invoice_id)
     line = db.get(InvoiceLine, line_id)
@@ -606,7 +656,7 @@ def line_update(
     status_code = 422 if errors else 200
     if not errors:
         update_line(db, line, **values)
-    totals = draft_totals(db, invoice, None)
+    totals = draft_totals(db, invoice, client)
     row = next(x for x in totals.lines if x.line.id == line.id)
     return render(
         request, "partials/invoice_line_status.html", status_code,

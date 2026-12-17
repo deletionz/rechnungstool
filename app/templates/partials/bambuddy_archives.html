@@ -1,0 +1,36 @@
+{% if error and first_page %}
+<li class="tile-note">
+  <p class="error" role="alert">{{ error }}</p>
+  {% if not_configured %}<p><a href="/einstellungen#bambuddy">Zu den Einstellungen</a></p>{% endif %}
+</li>
+{% elif error %}
+<li class="tile-note"><p class="error" role="alert">{{ error }}</p></li>
+{% elif not tiles and first_page %}
+<li class="tile-note"><p class="hint">Keine Archive gefunden.</p></li>
+{% endif %}
+{% for t in tiles %}
+<li class="tile card">
+  <img src="/bambuddy/vorschau/{{ t.id }}" alt="Vorschau von {{ t.name }}" width="96" height="96" loading="lazy">
+  <div>
+    <strong>{{ t.name }}</strong>
+    <span class="hint">{% if t.grams %}{{ t.grams }} g{% endif %}{% if t.grams and t.duration %} · {% endif %}{{ t.duration }}</span>
+  </div>
+  <form method="{{ 'post' if invoice else 'get' }}"
+        action="{{ '/rechnungen/' ~ invoice.id ~ '/bambuddy/' ~ t.id if invoice else '/bambuddy/import/' ~ t.id }}">
+    {% if invoice %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
+    <input type="hidden" name="name" value="{{ t.name }}">
+    <input type="hidden" name="grams" value="{{ t.grams }}">
+    <input type="hidden" name="print_minutes" value="{{ t.minutes }}">
+    <input type="hidden" name="content_hash" value="{{ t.content_hash }}">
+    <input type="hidden" name="filament_type" value="{{ t.filament_type }}">
+    <input type="hidden" name="filament_color" value="{{ t.filament_color }}">
+    <button type="submit" class="primary">{{ "Zur Rechnung hinzufügen" if invoice else "Als Produkt übernehmen" }}</button>
+  </form>
+</li>
+{% endfor %}
+{% if more %}
+<li class="tile-more">
+  <a class="button" href="/bambuddy/archive?{{ more }}" hx-get="/bambuddy/archive?{{ more }}"
+     hx-target="closest li" hx-swap="outerHTML">mehr laden</a>
+</li>
+{% endif %}

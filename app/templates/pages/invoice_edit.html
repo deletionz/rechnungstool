@@ -2,6 +2,22 @@
 {% block title %}Rechnungsentwurf – Rechnungstool{% endblock %}
 {% block content %}
 <h1>Rechnungsentwurf</h1>
+{% if bambuddy_note %}<p class="hint" role="status">{{ bambuddy_note }}</p>{% endif %}
+{% if update_hint %}
+<section class="card" role="status">
+  <p>Die Position wurde hinzugefügt. Bambuddy meldet für „{{ update_hint.article.name }}“ andere Werte
+     als im Produkt gespeichert: <strong>{{ update_hint.grams }} g</strong> und
+     <strong>{{ update_hint.minutes }} Minuten</strong> (Produkt: {{ update_hint.old_grams }} g,
+     {{ update_hint.old_minutes }} Minuten).</p>
+  <form method="post" action="/artikel/{{ update_hint.article.id }}/bambuddy-aktualisieren">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="grams" value="{{ update_hint.grams }}">
+    <input type="hidden" name="print_minutes" value="{{ update_hint.minutes }}">
+    <input type="hidden" name="rechnung" value="{{ invoice.id }}">
+    <button type="submit" class="primary">am Produkt aktualisieren</button>
+  </form>
+</section>
+{% endif %}
 
 <section class="card">
   <form method="post" action="/rechnungen/{{ invoice.id }}/kopf">
@@ -61,6 +77,9 @@
     </label>
     <button type="submit" class="primary">Hinzufügen</button>
   </form>
+  {% if bambuddy_enabled %}
+  <p><a class="button" href="/bambuddy/archive?rechnung={{ invoice.id }}">Aus Bambuddy</a></p>
+  {% endif %}
 </section>
 
 <section class="card">

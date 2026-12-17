@@ -1,0 +1,35 @@
+[
+  {
+    "id": 101,
+    "print_name": "Muster-Vase",
+    "filename": "vase_v2.gcode.3mf",
+    "filament_used_grams": 42.5,
+    "print_time_seconds": 7200,
+    "filament_type": "PLA",
+    "filament_color": "#FFFFFF",
+    "content_hash": "hash-vase-0001",
+    "created_at": "2026-12-01T10:15:00"
+  },
+  {
+    "id": 102,
+    "print_name": null,
+    "filename": "halter_klein.gcode.3mf",
+    "filament_used_grams": 10,
+    "print_time_seconds": 1830,
+    "filament_type": "PETG",
+    "filament_color": "#202020",
+    "content_hash": "hash-halter-0002",
+    "created_at": "2026-12-02T08:00:00"
+  },
+  {
+    "id": 103,
+    "print_name": "Muster-Dose ohne Hash",
+    "filename": "dose.gcode.3mf",
+    "filament_used_grams": null,
+    "print_time_seconds": null,
+    "filament_type": null,
+    "filament_color": null,
+    "content_hash": null,
+    "created_at": null
+  }
+]

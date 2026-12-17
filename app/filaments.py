@@ -1,5 +1,8 @@
-"""Filament list and price resolution (local source; Bambuddy is added in Task 13)."""
+"""Filament list and price resolution (Bambuddy catalog and local filaments)."""
 
+import logging
+import re
+import time
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -7,12 +10,39 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.bambuddy import CatalogFilament
 from app.models import Accessory, Article, ArticleAccessory, LocalFilament
 from app.pricing import CalcParams, PriceResult, PrintJob, RoundingMode, calculate
 from app.settings_service import calc_params_from_settings, get_settings
 
 if TYPE_CHECKING:
     from app.bambuddy import BambuddyClient
+
+log = logging.getLogger(__name__)
+
+CATALOG_TTL_SECONDS = 300.0
+BAMBUDDY_DOWN_HINT = "Bambuddy nicht erreichbar – lokale Filamentliste wird verwendet"
+
+# Filament catalog per Bambuddy URL: (time loaded, entries). Errors are never cached.
+_CATALOG_CACHE: dict[str, tuple[float, list[CatalogFilament]]] = {}
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def clear_catalog_cache() -> None:
+    _CATALOG_CACHE.clear()
+
+
+def _catalog(client: "BambuddyClient") -> list[CatalogFilament]:
+    """The Bambuddy filament catalog, cached for five minutes; raises BambuddyError."""
+    hit = _CATALOG_CACHE.get(client.base_url)
+    if hit is not None and _now() - hit[0] < CATALOG_TTL_SECONDS:
+        return hit[1]
+    items = client.list_filaments()
+    _CATALOG_CACHE[client.base_url] = (_now(), items)
+    return items
 
 
 class NoFilamentPrice(ValueError):
@@ -28,6 +58,7 @@ class FilamentOption:
     ref: str
     name: str
     price_per_kg: Decimal
+    type: str | None = None  # material (PLA, PETG, ...) when known
 
 
 def default_local_filament(db: Session) -> LocalFilament | None:
@@ -39,19 +70,60 @@ def default_local_filament(db: Session) -> LocalFilament | None:
     return rows[0] if rows else None
 
 
+def _catalog_name(item: CatalogFilament) -> str:
+    brand = item.brand or ""
+    if brand and not item.name.lower().startswith(brand.lower()):
+        return f"{brand} {item.name}"
+    return item.name
+
+
 def list_filaments(
     db: Session, client: "BambuddyClient | None"
 ) -> tuple[list[FilamentOption], str | None]:
-    """Selectable filaments plus a note if Bambuddy was unreachable (always None for now)."""
-    options = [
+    """Selectable filaments (Bambuddy catalog first, then local) plus a note if Bambuddy failed."""
+    local = [
         FilamentOption("local", str(f.id), f.name, f.price_per_kg)
         for f in db.scalars(select(LocalFilament).order_by(LocalFilament.id))
     ]
-    return options, None
+    if client is None:
+        return local, None
+    try:
+        catalog = _catalog(client)
+    except Exception:  # BambuddyError, or anything unexpected: the local list always works
+        return local, BAMBUDDY_DOWN_HINT
+    remote = [
+        FilamentOption("bambuddy", str(c.id), _catalog_name(c), c.cost_per_kg, c.type or None)
+        for c in catalog
+    ]
+    return remote + local, None
+
+
+def match_filament(
+    options: list[FilamentOption], filament_type: str | None, filament_color: str | None
+) -> FilamentOption | None:
+    """First option of the given material (case-insensitive); None if nothing fits.
+
+    Only the type counts for now (`filament_color` is accepted for later). Options without a
+    type (local filaments) match when the material is a word of their name ("PLA Weiß").
+    """
+    wanted = (filament_type or "").strip().lower()
+    if not wanted:
+        return None
+    for option in options:
+        if option.type is not None:
+            if option.type.strip().lower() == wanted:
+                return option
+        elif wanted in re.split(r"[^\w+]+", option.name.lower()):
+            return option
+    return None
 
 
 def resolve_filament_price(db: Session, article: Article, client: "BambuddyClient | None") -> Decimal:
-    """Current price per kg; updates the article's stored fallback price."""
+    """Current price per kg; updates the article's stored fallback price.
+
+    A Bambuddy filament is looked up in the catalog; if Bambuddy is unreachable or no longer
+    has it, the stored fallback price applies.
+    """
     if article.filament_source == "local" and article.filament_ref:
         try:
             fil = db.get(LocalFilament, int(article.filament_ref))
@@ -61,6 +133,17 @@ def resolve_filament_price(db: Session, article: Article, client: "BambuddyClien
             article.filament_price_per_kg = fil.price_per_kg
             article.filament_name = fil.name
             return fil.price_per_kg
+    if article.filament_source == "bambuddy" and article.filament_ref and client is not None:
+        try:
+            catalog = _catalog(client)
+        except Exception:  # whatever goes wrong with Bambuddy, pricing falls back and goes on
+            log.warning("Bambuddy-Filamentkatalog nicht verfügbar, Rückfallpreis wird verwendet")
+            catalog = []
+        for item in catalog:
+            if str(item.id) == article.filament_ref:
+                article.filament_price_per_kg = item.cost_per_kg
+                article.filament_name = _catalog_name(item)
+                return item.cost_per_kg
     if article.filament_price_per_kg is None:
         raise NoFilamentPrice
     return article.filament_price_per_kg

@@ -1,0 +1,29 @@
+{% from "partials/settings_fields.html" import field, saved_note with context %}
+<section class="card" id="bambuddy">
+  <h2>Bambuddy (optional)</h2>
+  <p class="hint">Mit Bambuddy kommen Filamentpreise und das Druckarchiv direkt ins Rechnungstool.
+     Ohne Verbindung funktioniert alles weiter mit der lokalen Filamentliste.</p>
+  <p class="hint">Den API-Key in Bambuddy anlegen. Er braucht nur die Berechtigung
+     <code>can_read_status</code>, mehr nicht.</p>
+  {{ saved_note("bambuddy") }}
+  {% if bambuddy_test %}
+  <p class="{{ 'hint' if bambuddy_test[0] else 'error' }}" role="{{ 'status' if bambuddy_test[0] else 'alert' }}">{{ bambuddy_test[1] }}</p>
+  {% endif %}
+  <form method="post" action="/einstellungen/bambuddy">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ field("bambuddy_url", "Adresse von Bambuddy, z. B. http://192.168.1.50:8000", inputmode="url") }}
+    <label>API-Key{% if bambuddy_key_masked %} (gespeichert: {{ bambuddy_key_masked }}){% endif %}
+      <input type="password" name="bambuddy_api_key" autocomplete="new-password" value=""
+             placeholder="{{ 'leer lassen, um den Key zu behalten' if bambuddy_key_masked else 'API-Key einfügen' }}">
+      {% if errors.get("bambuddy_api_key") %}<span class="error" role="alert">{{ errors["bambuddy_api_key"] }}</span>{% endif %}
+    </label>
+    <button type="submit" class="primary">Bambuddy speichern</button>
+    <button type="submit" formaction="/einstellungen/bambuddy/test">Verbindung testen</button>
+  </form>
+  {% if bambuddy_key_masked %}
+  <form method="post" action="/einstellungen/bambuddy/key-entfernen">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="link-button">Key entfernen</button>
+  </form>
+  {% endif %}
+</section>
