@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Rechnung stornieren – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Rechnung {{ invoice.number }} stornieren</h1>
+<section class="card narrow">
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <dl class="calc">
+    <dt>Kunde</dt><dd>{{ (invoice.customer_snapshot or {}).get("name", "–") }}</dd>
+    {% if invoice.total is not none %}<dt>Summe</dt><dd><strong>{{ format_eur(invoice.total) }}</strong></dd>{% endif %}
+  </dl>
+  <p>Es wird eine Stornorechnung mit neuer Nummer und negativen Beträgen erstellt, das Zubehör
+     wird zurückgebucht. Das lässt sich <strong>nicht rückgängig machen</strong>.
+     {% if invoice.status == "paid" %}Die Rechnung ist bereits bezahlt – eine Rückzahlung musst du selbst veranlassen.{% endif %}</p>
+  {% if invoice.kind == "invoice" and invoice.status in ("open", "paid") %}
+  <form method="post" action="/rechnungen/{{ invoice.id }}/stornieren">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary danger">Jetzt stornieren</button>
+    <a href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
+  </form>
+  {% else %}
+  <p><a href="/rechnungen/{{ invoice.id }}">Zurück zur Rechnung</a></p>
+  {% endif %}
+</section>
+{% endblock %}

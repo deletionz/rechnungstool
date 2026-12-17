@@ -112,3 +112,20 @@ button.primary {
 .list { list-style: none; margin: 0; padding: 0; }
 .list li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; padding: .6rem 0; border-bottom: 1px solid var(--border, #ddd); }
 a.button { display: inline-block; padding: .5rem 1rem; border-radius: .4rem; text-decoration: none; border: 1px solid var(--border, #ccc); }
+
+/* Invoice list and detail */
+.badge { display: inline-block; padding: .1rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; background: #e7eaef; color: var(--text); vertical-align: middle; }
+.badge.open { background: #e3ecfa; color: var(--accent); }
+.badge.paid { background: #e2f3e6; color: #1e6b34; }
+.badge.overdue { background: #fbe4e2; color: var(--danger); }
+.badge.cancelled, .badge.storno { background: #eceef1; color: var(--muted); }
+.invoice-list .amount { margin-left: auto; font-variant-numeric: tabular-nums; }
+.filters { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: flex-end; }
+.filters label { flex: 1 1 10rem; margin-top: 0; }
+.filters button.primary { margin-top: 0; }
+.sum { margin: .75rem 0 0; text-align: right; }
+.notice { background: var(--surface); border-left: 4px solid var(--accent); padding: .5rem .75rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+button.secondary { margin-top: 1rem; padding: .6rem 1.1rem; font: inherit; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
+a.button.danger { color: var(--danger); border-color: var(--danger); }
+button.primary.danger { background: var(--danger); }

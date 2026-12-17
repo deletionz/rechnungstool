@@ -44,13 +44,17 @@ def book(
     return movement
 
 
-def book_invoice(db: Session, invoice: Invoice, sign: int, now: datetime) -> None:
+def book_invoice(
+    db: Session, invoice: Invoice, sign: int, now: datetime, reason: str | None = None
+) -> None:
     """Book the accessories of all lines. `sign` -1 consumes (finalize), +1 returns (storno).
 
     Quantities come from each line's `calc_snapshot["accessories"]`, not from the current article.
+    `reason` defaults to "Rechnung {number}" / "Storno {number}"; a cancellation passes
+    "Storno {cancellation number}".
     """
-    prefix = "Rechnung" if sign < 0 else "Storno"
-    reason = f"{prefix} {invoice.number}"
+    if reason is None:
+        reason = f"{'Rechnung' if sign < 0 else 'Storno'} {invoice.number}"
     lines = db.scalars(
         select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id).order_by(InvoiceLine.position)
     ).all()

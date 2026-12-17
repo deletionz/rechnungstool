@@ -232,6 +232,10 @@ class NumberCounter(Base):
 # ---- protection of finalized invoices ---------------------------------------------------
 
 MUTABLE_AFTER_FINALIZE = frozenset({"status", "paid_date"})
+# Status changes of finalized invoices: payment (and its correction) is free; cancelling only
+# through `cancel_invoice` (sanctioned by `allow_finalize`) and only for kind "invoice".
+STATUS_TRANSITIONS = frozenset({("open", "paid"), ("paid", "open")})
+SANCTIONED_STATUS_TRANSITIONS = frozenset({("open", "cancelled"), ("paid", "cancelled")})
 _PROTECTED_TABLES = frozenset({Invoice.__tablename__, InvoiceLine.__tablename__})
 
 
@@ -276,6 +280,8 @@ def _old_value(obj: object, key: str) -> object:
 @event.listens_for(Session, "before_flush")
 def _protect_finalized_invoices(session: Session, flush_context, instances) -> None:
     """Only `status` and `paid_date` of a non-draft invoice may change; its lines never.
+
+    Status changes follow `STATUS_TRANSITIONS` (and, sanctioned, `SANCTIONED_STATUS_TRANSITIONS`).
 
     The status is read from the database (under the write lock), not from the session, so a
     session that still holds a stale "draft" cannot change an invoice that was finalized
@@ -327,6 +333,14 @@ def _protect_finalized_invoices(session: Session, flush_context, instances) -> N
             raise ImmutableInvoiceError("Finalisierte Rechnungen können nicht gelöscht werden")
         if keys - MUTABLE_AFTER_FINALIZE or inv.status == "draft":
             raise ImmutableInvoiceError()
+        transition = (stored[inv.id], inv.status)
+        if transition[0] != transition[1] and not (
+            transition in STATUS_TRANSITIONS
+            or (sanctioned and inv.kind == "invoice" and transition in SANCTIONED_STATUS_TRANSITIONS)
+        ):
+            raise ImmutableInvoiceError(
+                f"Statuswechsel {transition[0]} → {transition[1]} ist nicht erlaubt"
+            )
     if any(is_final(i) for i in line_invoice_ids):
         raise ImmutableInvoiceError("Positionen finalisierter Rechnungen sind unveränderbar")
 

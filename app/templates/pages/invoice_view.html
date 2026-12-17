@@ -1,15 +1,67 @@
 {% extends "base.html" %}
-{% block title %}Rechnung {{ invoice.number }} – Rechnungstool{% endblock %}
+{% set title = ("Stornorechnung " if invoice.kind == "cancellation" else "Rechnung ") ~ invoice.number %}
+{% block title %}{{ title }} – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Rechnung {{ invoice.number }}</h1>
+<h1>{{ title }} <span class="badge {{ badge[0] }}">{{ badge[1] }}</span></h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if cancels %}
+<p class="notice">Storniert Rechnung <a href="/rechnungen/{{ cancels.id }}">{{ cancels.number }}</a>
+  vom {{ cancels.invoice_date.strftime("%d.%m.%Y") }}.</p>
+{% endif %}
+{% if cancelled_by %}
+<p class="notice">Storniert durch Stornorechnung <a href="/rechnungen/{{ cancelled_by.id }}">{{ cancelled_by.number }}</a>
+  vom {{ cancelled_by.invoice_date.strftime("%d.%m.%Y") }}.</p>
+{% endif %}
 <section class="card">
   <dl class="calc">
-    <dt>Status</dt><dd>{{ status_label }}</dd>
+    <dt>{{ "Stornonummer" if invoice.kind == "cancellation" else "Rechnungsnummer" }}</dt><dd>{{ invoice.number }}</dd>
     <dt>Rechnungsdatum</dt><dd>{{ invoice.invoice_date.strftime("%d.%m.%Y") if invoice.invoice_date else "–" }}</dd>
     <dt>Lieferdatum</dt><dd>{{ invoice.delivery_date.strftime("%d.%m.%Y") if invoice.delivery_date else "–" }}</dd>
-    <dt>Kunde</dt><dd>{{ (invoice.customer_snapshot or {}).get("name", "–") }}</dd>
+    {% if invoice.kind == "invoice" %}
+    <dt>Fällig am</dt><dd>{{ due.strftime("%d.%m.%Y") if due else "–" }}</dd>
+    {% endif %}
+    {% if invoice.paid_date %}<dt>Bezahlt am</dt><dd>{{ invoice.paid_date.strftime("%d.%m.%Y") }}</dd>{% endif %}
   </dl>
-  {% if invoice.pdf_filename %}<p><a class="button primary" href="/rechnungen/{{ invoice.id }}/pdf" target="_blank" rel="noopener">PDF öffnen</a></p>{% endif %}
+  {% set c = invoice.customer_snapshot or {} %}
+  <h2>Kunde</h2>
+  <p class="address">
+    {% if c.get("company") %}{{ c.get("company") }}<br>{% endif %}
+    {{ c.get("name", "–") }}<br>
+    {% if c.get("street") %}{{ c.get("street") }}<br>{% endif %}
+    {{ c.get("zip_code", "") }} {{ c.get("city", "") }}
+    {% if c.get("country") and c.get("country") != "Deutschland" %}<br>{{ c.get("country") }}{% endif %}
+  </p>
+</section>
+<section class="card">
+  <h2>Aktionen</h2>
+  {% if invoice.pdf_filename %}
+  <p class="actions">
+    <a class="button" href="/rechnungen/{{ invoice.id }}/pdf" target="_blank" rel="noopener">PDF ansehen</a>
+    <a class="button" href="/rechnungen/{{ invoice.id }}/pdf?download=1">PDF herunterladen</a>
+  </p>
+  {% endif %}
+  {% if invoice.kind == "invoice" and invoice.status == "open" %}
+  <form method="post" action="/rechnungen/{{ invoice.id }}/bezahlt" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="paid_date">Bezahlt am</label>
+    <input type="date" id="paid_date" name="paid_date" value="{{ paid_value }}" required>
+    <button type="submit" class="primary">Als bezahlt markieren</button>
+  </form>
+  {% elif invoice.kind == "invoice" and invoice.status == "paid" %}
+  <form method="post" action="/rechnungen/{{ invoice.id }}/unbezahlt">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="secondary">Als unbezahlt markieren</button>
+  </form>
+  {% endif %}
+  {% if can_cancel %}
+  <p><a class="button danger" href="/rechnungen/{{ invoice.id }}/stornieren">Stornieren</a></p>
+  {% endif %}
+  {% if invoice.kind == "invoice" %}
+  <form method="post" action="/rechnungen/{{ invoice.id }}/kopieren">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="secondary">Als Entwurf kopieren</button>
+  </form>
+  {% endif %}
 </section>
 <section class="card">
   <h2>Positionen</h2>

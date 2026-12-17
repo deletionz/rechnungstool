@@ -1,14 +1,15 @@
-"""Invoice drafts, their lines and finalizing (payment and cancellation come in later tasks).
+"""Invoice drafts, their lines, finalizing, payment, cancellation (Storno) and copying.
 
 Drafts never store prices: `InvoiceLine.unit_price` / `line_total` stay NULL and every display
 computes them live from the current settings, article and line overrides. Finalizing freezes
 them together with number, snapshots and PDF.
 """
 
+import copy
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -462,3 +463,222 @@ def finalize_invoice(
             path.unlink(missing_ok=True)
         raise
     return invoice
+
+
+# ---- payment ----------------------------------------------------------------------------
+
+
+def due_date(invoice: Invoice) -> date | None:
+    if invoice.invoice_date is None:
+        return None
+    return invoice.invoice_date + timedelta(days=invoice.payment_days or 0)
+
+
+def is_overdue(invoice: Invoice, today: date) -> bool:
+    """Open and the payment term is over (the due date itself is not overdue yet)."""
+    due = due_date(invoice)
+    return invoice.status == "open" and due is not None and today > due
+
+
+def _locked_invoice(db: Session, invoice_id: int) -> Invoice:
+    """Take the write lock and read the invoice fresh under it."""
+    db.flush()
+    lock_for_write(db)
+    db.expire_all()
+    invoice = db.get(Invoice, invoice_id)
+    if invoice is None:
+        raise InvoiceError("Rechnung nicht gefunden")
+    return invoice
+
+
+def mark_paid(db: Session, invoice_id: int, paid_date: date) -> Invoice:
+    """open -> paid with the payment date (not before the invoice date)."""
+    try:
+        invoice = _locked_invoice(db, invoice_id)
+        if invoice.status == "draft":
+            raise InvoiceError("Ein Entwurf kann nicht als bezahlt markiert werden.")
+        if invoice.status == "paid":
+            raise InvoiceError("Die Rechnung ist bereits als bezahlt markiert.")
+        if invoice.status != "open":
+            raise InvoiceError("Nur offene Rechnungen können als bezahlt markiert werden.")
+        if paid_date < invoice.invoice_date:
+            raise InvoiceError("Das Zahlungsdatum darf nicht vor dem Rechnungsdatum liegen.")
+        invoice.status, invoice.paid_date = "paid", paid_date
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    return invoice
+
+
+def mark_unpaid(db: Session, invoice_id: int) -> Invoice:
+    """paid -> open again (corrects a mistaken payment); clears the payment date."""
+    try:
+        invoice = _locked_invoice(db, invoice_id)
+        if invoice.status != "paid":
+            raise InvoiceError("Nur bezahlte Rechnungen können als unbezahlt markiert werden.")
+        invoice.status, invoice.paid_date = "open", None
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    return invoice
+
+
+# ---- cancellation (Storno) --------------------------------------------------------------
+
+
+def _negate(value: Decimal | None) -> Decimal | None:
+    return -value if value else value  # keeps 0 as 0 (no "-0,00 €")
+
+
+def _check_cancellable(db: Session, invoice: Invoice) -> None:
+    if invoice.kind != "invoice":
+        raise InvoiceError("Eine Stornorechnung kann nicht storniert werden.")
+    if invoice.status == "draft":
+        raise InvoiceError("Ein Entwurf kann nicht storniert werden – bitte stattdessen löschen.")
+    existing = db.scalar(select(Invoice.id).where(Invoice.cancels_invoice_id == invoice.id))
+    if invoice.status == "cancelled" or existing is not None:
+        raise InvoiceError("Die Rechnung ist bereits storniert.")
+    if invoice.status not in ("open", "paid"):
+        raise InvoiceError("Diese Rechnung kann nicht storniert werden.")
+
+
+def _frozen_logo(data_dir: Path, invoice: Invoice) -> Path | None:
+    """The logo copy frozen with `invoice` (never the current upload), or None."""
+    rel = (invoice.company_snapshot or {}).get("logo_path")
+    if not rel:
+        return None
+    path = data_dir / rel
+    if data_dir.resolve() not in path.resolve().parents or not path.is_file():
+        log.warning("Logo-Kopie von Rechnung %s fehlt, Storno ohne Logo", invoice.number)
+        return None
+    return path
+
+
+def cancel_invoice(
+    db: Session,
+    invoice_id: int,
+    today: date,
+    client: "BambuddyClient | None" = None,
+    *,
+    data_dir: Path,
+    render: Renderer = render_invoice_pdf,
+    now: datetime | None = None,
+) -> Invoice:
+    """Cancel an open or paid invoice with a cancellation invoice (Stornorechnung).
+
+    Same transaction rules as `finalize_invoice`: write lock first, everything re-read under
+    it, number of `today`'s year, PDF only after a successful render and never over existing
+    files, rollback plus file cleanup on any error. The cancellation copies the original's
+    frozen lines (quantity kept, prices negated), shipping and total negated, the same
+    company/customer snapshots (and frozen logo); its status is "closed". The accessories of
+    the original go back to stock, the original becomes "cancelled". `client` is unused (the
+    values are frozen); it is accepted for symmetry with finalizing.
+    """
+    data_dir = Path(data_dir)
+    now = now or datetime.now()
+    get_settings(db)  # make sure the settings row exists (would commit on its own otherwise)
+    written: list[Path] = []
+    try:
+        original = _locked_invoice(db, invoice_id)
+        _check_cancellable(db, original)
+        seq, number = allocate_number(db, today.year)
+        # Inserted as draft so its lines can be added; leaves the draft state only at commit.
+        storno = Invoice(
+            kind="cancellation", status="draft", year=today.year, seq=seq, number=number,
+            invoice_date=today, delivery_date=original.delivery_date,
+            payment_days=original.payment_days, customer_id=original.customer_id,
+            shipping_method_id=original.shipping_method_id, shipping_name=original.shipping_name,
+            shipping_amount=_negate(original.shipping_amount), total=_negate(original.total),
+            cancels_invoice_id=original.id,
+            company_snapshot=copy.deepcopy(original.company_snapshot),
+            customer_snapshot=copy.deepcopy(original.customer_snapshot),
+            created_at=now,
+        )  # fmt: skip
+        db.add(storno)
+        try:  # the unique number is checked by the database before any file is looked at
+            db.flush()
+        except IntegrityError as exc:
+            raise InvoiceError(
+                f"Nummer {number} ist bereits vergeben – Datenbestand prüfen (Backup?)"
+            ) from exc
+        lines = db.scalars(
+            select(InvoiceLine).where(InvoiceLine.invoice_id == original.id).order_by(InvoiceLine.position)
+        ).all()
+        for line in lines:
+            db.add(
+                InvoiceLine(
+                    invoice_id=storno.id, position=line.position, kind=line.kind,
+                    article_id=line.article_id, description=line.description, unit=line.unit,
+                    quantity=line.quantity, wear=line.wear, profit=line.profit,
+                    discount=line.discount, consumables=line.consumables,
+                    manual_price=line.manual_price, rounding_enabled=line.rounding_enabled,
+                    unit_price=_negate(line.unit_price), line_total=_negate(line.line_total),
+                    calc_snapshot=copy.deepcopy(line.calc_snapshot),
+                )  # fmt: skip
+            )
+        db.flush()
+        _ensure_no_files_for(data_dir, number)
+
+        pdf = render(document_from_invoice(storno, cancels=original), _frozen_logo(data_dir, original))
+        storno.pdf_filename = store_pdf(data_dir, number, pdf)
+        written.append(data_dir / "invoices" / storno.pdf_filename)
+        book_invoice(db, original, +1, now, reason=f"Storno {number}")
+        storno.status = "closed"  # last: later flushes of this transaction would be refused
+        original.status = "cancelled"
+        with allow_finalize(db):
+            db.commit()
+    except BaseException:
+        db.rollback()
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
+    return storno
+
+
+# ---- copy -------------------------------------------------------------------------------
+
+
+def copy_as_draft(db: Session, invoice_id: int, now: datetime) -> Invoice:
+    """New draft with the lines (article link, overrides, hand prices) of an invoice.
+
+    Customer, shipping method and articles are linked only if they still exist; the shipping
+    name and amount are copied as they were. Prices are computed live again (it is a draft).
+    """
+    try:
+        source = db.get(Invoice, invoice_id)
+        if source is None:
+            raise InvoiceError("Rechnung nicht gefunden")
+        if source.kind != "invoice":
+            raise InvoiceError("Stornorechnungen können nicht kopiert werden.")
+        customer = db.get(Customer, source.customer_id) if source.customer_id else None
+        method = db.get(ShippingMethod, source.shipping_method_id) if source.shipping_method_id else None
+        draft = Invoice(
+            kind="invoice", status="draft", payment_days=source.payment_days,
+            customer_id=customer.id if customer else None,
+            shipping_method_id=method.id if method else None,
+            shipping_name=source.shipping_name, shipping_amount=source.shipping_amount,
+            created_at=now,
+        )  # fmt: skip
+        db.add(draft)
+        db.flush()
+        lines = db.scalars(
+            select(InvoiceLine).where(InvoiceLine.invoice_id == source.id).order_by(InvoiceLine.position)
+        ).all()
+        for line in lines:
+            article = db.get(Article, line.article_id) if line.article_id else None
+            db.add(
+                InvoiceLine(
+                    invoice_id=draft.id, position=line.position, kind=line.kind,
+                    article_id=article.id if article else None, description=line.description,
+                    unit=line.unit, quantity=line.quantity, wear=line.wear, profit=line.profit,
+                    discount=line.discount, consumables=line.consumables,
+                    manual_price=line.manual_price, rounding_enabled=line.rounding_enabled,
+                )  # fmt: skip
+            )
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    return draft

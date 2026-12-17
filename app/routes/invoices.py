@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -20,11 +21,17 @@ from app.invoices import (
     InvoiceError,
     add_free_line,
     add_line_from_article,
+    cancel_invoice,
+    copy_as_draft,
     create_draft,
     delete_draft,
     delete_line,
     draft_totals,
+    due_date,
     finalize_invoice,
+    is_overdue,
+    mark_paid,
+    mark_unpaid,
     set_shipping,
     update_line,
 )
@@ -126,16 +133,89 @@ def _page(
     )  # fmt: skip
 
 
+def _now(request: Request) -> datetime:
+    """Now in the configured time zone (tz-aware); falls back to the system zone."""
+    try:
+        return datetime.now(ZoneInfo(request.app.state.config.tz))
+    except (ZoneInfoNotFoundError, ValueError):
+        return datetime.now().astimezone()
+
+
+def _is_busy(exc: OperationalError) -> bool:
+    return "database is locked" in str(exc)
+
+
+def badge(invoice: Invoice, today: date) -> tuple[str, str]:
+    """(css class, label) of the status badge."""
+    if invoice.status == "open" and is_overdue(invoice, today):
+        return "overdue", "überfällig"
+    if invoice.kind == "cancellation":
+        return "storno", "Storno"
+    return invoice.status, STATUS_LABELS.get(invoice.status, invoice.status)
+
+
+# Filter value -> test on (invoice, overdue)
+STATUS_FILTERS = {
+    "entwurf": lambda inv, overdue: inv.status == "draft",
+    "offen": lambda inv, overdue: inv.status == "open",
+    "ueberfaellig": lambda inv, overdue: overdue,
+    "bezahlt": lambda inv, overdue: inv.status == "paid",
+    "storniert": lambda inv, overdue: inv.status in ("cancelled", "closed"),
+}
+STATUS_FILTER_LABELS = {"entwurf": "Entwurf", "offen": "offen", "ueberfaellig": "überfällig",
+                        "bezahlt": "bezahlt", "storniert": "storniert"}  # fmt: skip
+
+
+@dataclass
+class ListRow:
+    invoice: Invoice
+    day: date
+    customer: str
+    amount: Decimal
+    badge: tuple[str, str]
+    overdue: bool
+
+
+def _list_row(db: Session, invoice: Invoice, today: date, customers: dict[int, str]) -> ListRow:
+    if invoice.status == "draft":
+        day = invoice.created_at.date()
+        customer = customers.get(invoice.customer_id, "") if invoice.customer_id else ""
+        amount = draft_totals(db, invoice, None).total
+    else:
+        day = invoice.invoice_date
+        snap = invoice.customer_snapshot or {}
+        customer = snap.get("company") or snap.get("name") or ""
+        amount = invoice.total or Decimal("0")
+    overdue = is_overdue(invoice, today)
+    return ListRow(invoice, day, customer, amount, badge(invoice, today), overdue)
+
+
 @router.get("/rechnungen")
 def invoice_list(
-    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)
-) -> Response:
-    rows = db.execute(
-        select(Invoice, Customer.name)
-        .outerjoin(Customer, Invoice.customer_id == Customer.id)
-        .order_by(Invoice.id.desc())
-    ).all()
-    return render(request, "pages/invoices.html", user=user, rows=rows)
+    request: Request, status: str = "", jahr: str = "",
+    user: User = Depends(require_user), db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    """All invoices, newest first; filters and sums in Python (money is text in SQLite)."""
+    today = _now(request).date()
+    customers = dict(db.execute(select(Customer.id, Customer.name)).all())
+    rows = [_list_row(db, inv, today, customers) for inv in db.scalars(select(Invoice))]
+    rows.sort(key=lambda r: (r.day, r.invoice.seq or 0, r.invoice.id), reverse=True)
+    years = sorted({r.day.year for r in rows}, reverse=True)
+
+    status = status if status in STATUS_FILTERS else ""
+    year = parse_int(jahr, maximum=9999)
+    year = year if year is not None and 2000 <= year <= 2100 else None
+    shown = [
+        r for r in rows
+        if (year is None or r.day.year == year)
+        and (not status or STATUS_FILTERS[status](r.invoice, r.overdue))
+    ]  # fmt: skip
+    total = sum((r.amount for r in shown if r.invoice.status != "draft"), Decimal("0"))
+    return render(
+        request, "pages/invoices.html", user=user, rows=shown, years=years, status=status,
+        year=year, total=total, status_labels=STATUS_FILTER_LABELS, format_eur=format_eur,
+        has_final=any(r.invoice.status != "draft" for r in shown), any_invoices=bool(rows),
+    )  # fmt: skip
 
 
 @router.post("/rechnungen/neu")
@@ -150,12 +230,144 @@ def invoice_edit(
     db: Session = Depends(get_db),
 ) -> Response:
     invoice = _get_invoice(db, invoice_id)
-    if invoice.status != "draft":  # read-only view (full detail page: Task 12)
-        return render(
-            request, "pages/invoice_view.html", user=user, invoice=invoice,
-            status_label=STATUS_LABELS.get(invoice.status, invoice.status), format_eur=format_eur,
-        )  # fmt: skip
+    if invoice.status != "draft":
+        return _view_page(request, user, db, invoice)
     return _page(request, user, db, invoice)
+
+
+def _view_page(
+    request: Request, user: User, db: Session, invoice: Invoice, *, error: str | None = None,
+    paid_value: str | None = None, status_code: int = 200,
+) -> Response:  # fmt: skip
+    """Detail page of a finalized invoice or cancellation (frozen values only)."""
+    today = _now(request).date()
+    cancels = db.get(Invoice, invoice.cancels_invoice_id) if invoice.cancels_invoice_id else None
+    cancelled_by = db.scalars(select(Invoice).where(Invoice.cancels_invoice_id == invoice.id)).first()
+    return render(
+        request, "pages/invoice_view.html", status_code, user=user, invoice=invoice,
+        badge=badge(invoice, today), due=due_date(invoice), cancels=cancels,
+        cancelled_by=cancelled_by, error=error,
+        paid_value=paid_value if paid_value is not None else today.isoformat(),
+        can_cancel=invoice.kind == "invoice" and invoice.status in ("open", "paid"),
+        format_eur=format_eur, format_decimal=format_decimal,
+    )  # fmt: skip
+
+
+@router.post("/rechnungen/{invoice_id}/bezahlt")
+def invoice_mark_paid(
+    invoice_id: Id, request: Request, paid_date: str = Form(""),
+    user: User = Depends(require_user), db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    invoice = _get_invoice(db, invoice_id)
+    if invoice.status != "open":
+        raise HTTPException(status_code=409, detail="Nur offene Rechnungen können bezahlt werden")
+    try:
+        day = _parse_date(paid_date)
+    except (ValueError, OverflowError):
+        day = None
+    if day is None:
+        return _view_page(
+            request, user, db, invoice, paid_value=paid_date, status_code=422,
+            error="Bitte ein gültiges Zahlungsdatum angeben (z. B. 24.12.2026).",
+        )  # fmt: skip
+    try:
+        mark_paid(db, invoice_id, day)
+    except InvoiceError as exc:
+        invoice = _get_invoice(db, invoice_id)
+        code = 422 if invoice.status == "open" else 409
+        return _view_page(request, user, db, invoice, error=str(exc), paid_value=paid_date,
+                          status_code=code)  # fmt: skip
+    except OperationalError as exc:
+        if not _is_busy(exc):
+            raise
+        invoice = _get_invoice(db, invoice_id)
+        return _view_page(request, user, db, invoice, status_code=503, paid_value=paid_date,
+                          error="Die Datenbank ist gerade beschäftigt – bitte erneut versuchen.")  # fmt: skip
+    return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
+
+
+@router.post("/rechnungen/{invoice_id}/unbezahlt")
+def invoice_mark_unpaid(
+    invoice_id: Id, user: User = Depends(require_user), db: Session = Depends(get_db)
+) -> Response:
+    _get_invoice(db, invoice_id)
+    try:
+        mark_unpaid(db, invoice_id)
+    except InvoiceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
+
+
+def _cancel_page(
+    request: Request, user: User, invoice: Invoice, error: str | None = None,
+    status_code: int = 200,
+) -> Response:  # fmt: skip
+    return render(
+        request, "pages/invoice_cancel.html", status_code, user=user, invoice=invoice,
+        error=error, format_eur=format_eur,
+    )  # fmt: skip
+
+
+@router.get("/rechnungen/{invoice_id}/stornieren")
+def invoice_cancel_confirm(
+    invoice_id: Id, request: Request, user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    invoice = _get_invoice(db, invoice_id)
+    if invoice.kind != "invoice" or invoice.status not in ("open", "paid"):
+        return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
+    return _cancel_page(request, user, invoice)
+
+
+@router.post("/rechnungen/{invoice_id}/stornieren")
+def invoice_cancel(
+    invoice_id: Id, request: Request, user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    _get_invoice(db, invoice_id)
+    config = request.app.state.config
+    now = _now(request)
+    render_pdf = getattr(request.app.state, "pdf_renderer", None) or render_invoice_pdf
+    try:
+        storno = cancel_invoice(
+            db, invoice_id, now.date(), None, data_dir=config.data_dir, render=render_pdf,
+            now=now.replace(tzinfo=None),
+        )  # fmt: skip
+    except InvoiceError as exc:  # already cancelled, a cancellation, a draft, number/file conflict
+        invoice = _get_invoice(db, invoice_id)
+        return _cancel_page(request, user, invoice, error=str(exc), status_code=409)
+    except OperationalError as exc:
+        if not _is_busy(exc):
+            raise
+        log.warning("Storno von Rechnung %s: Datenbank gesperrt", invoice_id)
+        invoice = _get_invoice(db, invoice_id)
+        return _cancel_page(
+            request, user, invoice, status_code=503,
+            error="Die Datenbank ist gerade beschäftigt – bitte Seite neu laden und prüfen, "
+                  "ob die Rechnung bereits storniert wurde.",
+        )  # fmt: skip
+    except Exception:
+        log.exception("Storno von Rechnung %s fehlgeschlagen", invoice_id)
+        invoice = _get_invoice(db, invoice_id)
+        return _cancel_page(
+            request, user, invoice, status_code=500,
+            error="Das Stornieren ist fehlgeschlagen (z. B. beim Erzeugen des PDFs). "
+                  "Es wurde nichts gespeichert – bitte später erneut versuchen.",
+        )  # fmt: skip
+    return RedirectResponse(f"/rechnungen/{storno.id}", status_code=303)
+
+
+@router.post("/rechnungen/{invoice_id}/kopieren")
+def invoice_copy(
+    invoice_id: Id, request: Request, user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    _get_invoice(db, invoice_id)
+    try:
+        draft = copy_as_draft(db, invoice_id, _now(request).replace(tzinfo=None))
+    except InvoiceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return RedirectResponse(f"/rechnungen/{draft.id}", status_code=303)
 
 
 def _confirm_page(
@@ -188,10 +400,7 @@ def invoice_finalize(
 ) -> Response:  # fmt: skip
     _get_invoice(db, invoice_id)
     config = request.app.state.config
-    try:
-        now = datetime.now(ZoneInfo(config.tz))
-    except (ZoneInfoNotFoundError, ValueError):
-        now = datetime.now().astimezone()
+    now = _now(request)
     render_pdf = getattr(request.app.state, "pdf_renderer", None) or render_invoice_pdf
     try:
         finalize_invoice(
@@ -204,7 +413,7 @@ def invoice_finalize(
         invoice = _get_invoice(db, invoice_id)
         return _confirm_page(request, user, db, invoice, error=str(exc), status_code=422)
     except OperationalError as exc:
-        if "database is locked" not in str(exc):
+        if not _is_busy(exc):
             raise
         log.warning("Finalisieren von Rechnung %s: Datenbank gesperrt", invoice_id)
         invoice = _get_invoice(db, invoice_id)
@@ -222,9 +431,10 @@ def invoice_finalize(
 
 @router.get("/rechnungen/{invoice_id}/pdf")
 def invoice_pdf(
-    invoice_id: Id, request: Request, user: User = Depends(require_user),
+    invoice_id: Id, request: Request, download: str = "", user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> Response:  # fmt: skip
+    """The stored PDF, inline (view) or with `?download=1` as attachment."""
     invoice = _get_invoice(db, invoice_id)
     name = invoice.pdf_filename
     if invoice.status == "draft" or not name or Path(name).name != name:
@@ -232,9 +442,11 @@ def invoice_pdf(
     path = request.app.state.config.data_dir / "invoices" / name
     if not path.is_file():
         raise HTTPException(status_code=404, detail="PDF-Datei fehlt")
+    disposition = "attachment" if download else "inline"
+    prefix = "Storno" if invoice.kind == "cancellation" else "Rechnung"
     return FileResponse(
         path, media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="Rechnung-{invoice.number}.pdf"'},
+        headers={"Content-Disposition": f'{disposition}; filename="{prefix}-{invoice.number}.pdf"'},
     )  # fmt: skip
 
 
