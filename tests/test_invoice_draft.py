@@ -223,6 +223,8 @@ def test_add_lines_update_and_totals_partial(auth_client):
         assert [ln.kind for ln in lines] == ["print", "free"]
         assert lines[1].manual_price == D("12.50")
         pid = lines[0].id
+    page = auth_client.get(f"/rechnungen/{iid}")
+    assert page.status_code == 200 and "Position 2" in page.text and f"line-{pid}-status" in page.text
     # live update: handpreis 10,00 x 3
     r = auth_client.post(
         f"/rechnungen/{iid}/positionen/{pid}",
