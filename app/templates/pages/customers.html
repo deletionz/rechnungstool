@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Kunden – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Kunden</h1>
+<section class="card">
+  <form method="get" action="/kunden">
+    <label>Suche (Firma, Name oder Ort)
+      <input type="search" name="q" value="{{ q }}" autocomplete="off">
+    </label>
+    <button type="submit">Suchen</button>
+    <a href="/kunden/neu" class="button primary">Neuer Kunde</a>
+  </form>
+</section>
+<section class="card">
+  {% if customers %}
+  <ul class="list">
+    {% for c in customers %}
+    <li>
+      <a href="/kunden/{{ c.id }}"><strong>{{ c.company or c.name }}</strong></a>
+      {% if c.company %}<span>{{ c.name }}</span>{% endif %}
+      <span class="hint">{{ c.zip_code }} {{ c.city }}</span>
+      <a href="/kunden/{{ c.id }}/loeschen">Löschen</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hint">{% if q %}Keine Kunden gefunden.{% else %}Noch keine Kunden angelegt.{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}

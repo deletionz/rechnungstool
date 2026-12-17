@@ -53,6 +53,27 @@ def setup_payload() -> dict[str, str]:
 
 
 @pytest.fixture
+def make_draft(client):
+    """Factory creating a draft invoice directly through the models.
+
+    Signature: ``make_draft(customer_id=None, **fields) -> int`` (the new invoice id).
+    Defaults: kind="invoice", status="draft". Extra keyword args are set on the Invoice.
+    Depends on `client` (app lifespan initialises the DB engine); use together with `auth_client`.
+    """
+    from app.db import SessionLocal
+    from app.models import Invoice
+
+    def _make(customer_id: int | None = None, **fields) -> int:
+        with SessionLocal() as db:
+            inv = Invoice(kind="invoice", status="draft", customer_id=customer_id, **fields)
+            db.add(inv)
+            db.commit()
+            return inv.id
+
+    return _make
+
+
+@pytest.fixture
 def auth_client(client, setup_payload):
     """TestClient with a completed first-time setup and a logged-in session.
 

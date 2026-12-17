@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Kunde löschen – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Kunde löschen</h1>
+<section class="card narrow">
+  <p>Wirklich löschen: <strong>{{ customer.company or customer.name }}</strong>, {{ customer.zip_code }} {{ customer.city }}?</p>
+  <p class="hint">Entwürfe bleiben erhalten und verlieren nur die Kundenzuordnung. Bereits erstellte Rechnungen bleiben unverändert.</p>
+  <form method="post" action="/kunden/{{ customer.id }}/loeschen">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary">Endgültig löschen</button>
+    <a href="/kunden">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}

@@ -108,3 +108,7 @@ button.primary {
 .item-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .75rem; }
 .item-row input[type=text] { flex: 1 1 8rem; min-width: 0; }
 .inline { display: inline-flex; gap: .25rem; align-items: center; }
+
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; padding: .6rem 0; border-bottom: 1px solid var(--border, #ddd); }
+a.button { display: inline-block; padding: .5rem 1rem; border-radius: .4rem; text-decoration: none; border: 1px solid var(--border, #ccc); }

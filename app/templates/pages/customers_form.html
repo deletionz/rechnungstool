@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "partials/settings_fields.html" import field with context %}
+{% block title %}{{ "Kunde bearbeiten" if customer else "Neuer Kunde" }} – Rechnungstool{% endblock %}
+{% block content %}
+<h1>{{ "Kunde bearbeiten" if customer else "Neuer Kunde" }}</h1>
+<section class="card">
+  <form method="post" action="{{ '/kunden/' ~ customer.id if customer else '/kunden' }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ field("company", "Firma (optional)") }}
+    {{ field("name", "Name", required=true) }}
+    {{ field("street", "Straße und Hausnummer", required=true) }}
+    {{ field("zip_code", "PLZ", required=true) }}
+    {{ field("city", "Ort", required=true) }}
+    {{ field("country", "Land") }}
+    {{ field("email", "E-Mail", "email") }}
+    {{ field("phone", "Telefon", "tel") }}
+    <button type="submit" class="primary">Speichern</button>
+    <a href="/kunden">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}
