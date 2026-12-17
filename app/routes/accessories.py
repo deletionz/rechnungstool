@@ -16,7 +16,8 @@ from app.templating import render
 
 router = APIRouter()
 
-INT_RE = re.compile(r"^[+-]?\d+$")
+MAX_INT = 1_000_000
+INT_RE =re.compile(r"^[+-]?\d+$")
 
 
 def _get_accessory(db: Session, accessory_id: int) -> Accessory:
@@ -28,9 +29,10 @@ def _get_accessory(db: Session, accessory_id: int) -> Accessory:
 
 def _parse_int(raw: str) -> int | None:
     text = (raw or "").strip().replace(" ", "")
-    if not INT_RE.match(text):
+    if len(text) > 9 or not INT_RE.match(text):
         return None
-    return int(text)
+    value = int(text)
+    return value if abs(value) <= MAX_INT else None
 
 
 def _in_use(db: Session, accessory_id: int) -> bool:

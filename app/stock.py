@@ -6,7 +6,7 @@
 import logging
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import Accessory, Invoice, InvoiceLine, StockMovement
@@ -27,7 +27,14 @@ def book(
     accessory = db.get(Accessory, accessory_id)
     if accessory is None:
         raise ValueError(f"Zubehör {accessory_id} nicht gefunden")
-    accessory.stock += quantity
+    # Atomic increment in SQL: a read-modify-write in Python would lose concurrent bookings.
+    db.execute(
+        update(Accessory)
+        .where(Accessory.id == accessory_id)
+        .values(stock=Accessory.stock + quantity)
+        .execution_options(synchronize_session=False)
+    )
+    db.refresh(accessory)
     movement = StockMovement(
         accessory_id=accessory_id, created_at=now, quantity=quantity,
         reason=reason, invoice_id=invoice_id,
@@ -58,6 +65,8 @@ def book_invoice(db: Session, invoice: Invoice, sign: int, now: datetime) -> Non
                 )  # fmt: skip
                 continue
             quantity = int(item["qty_per_piece"]) * line.quantity * sign
+            if quantity == 0:
+                continue
             book(db, accessory_id, quantity, reason, invoice.id, now=now)
 
 

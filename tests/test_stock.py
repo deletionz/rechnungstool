@@ -100,6 +100,46 @@ def test_book_invoice_skips_lines_without_accessories_and_missing_accessories(cl
         assert db.query(StockMovement).count() == 1
 
 
+def test_interleaved_bookings_do_not_lose_updates(client):
+    with SessionLocal() as setup:
+        acc_id = _accessory(setup, stock=10).id
+    with SessionLocal() as a, SessionLocal() as b:
+        acc_a = a.get(Accessory, acc_id)
+        acc_b = b.get(Accessory, acc_id)  # both hold stock == 10
+        assert acc_a.stock == acc_b.stock == 10
+        book(a, acc_id, 5, "A", now=NOW)
+        a.commit()
+        book(b, acc_id, 3, "B", now=NOW)
+        b.commit()
+    with SessionLocal() as db:
+        assert db.get(Accessory, acc_id).stock == 18
+        assert sum(m.quantity for m in db.query(StockMovement)) == 8
+
+
+def test_book_invoice_skips_zero_quantity_items(client):
+    with SessionLocal() as db:
+        acc = _accessory(db, stock=5)
+        inv = _invoice_with_line(
+            db, [{"accessory_id": acc.id, "name": "x", "qty_per_piece": 0, "unit_cost": "0.08"}]
+        )
+        book_invoice(db, inv, -1, NOW)
+        db.commit()
+        assert acc.stock == 5
+        assert db.query(StockMovement).count() == 0
+
+
+def test_booking_rejects_oversized_numbers(auth_client):
+    with SessionLocal() as db:
+        acc_id = _accessory(db, stock=1).id
+    for qty in ("1000001", "9" * 40):
+        r = auth_client.post(f"/zubehoer/{acc_id}/buchung", data={"quantity": qty, "reason": "x"})
+        assert r.status_code == 422
+    r = auth_client.post("/zubehoer", data=_form(stock="9" * 40, min_stock="9" * 40))
+    assert r.status_code == 422
+    with SessionLocal() as db:
+        assert db.get(Accessory, acc_id).stock == 1
+
+
 def test_low_stock_list(client):
     with SessionLocal() as db:
         low = _accessory(db, name="Knapp", stock=2, min_stock=5)
