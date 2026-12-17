@@ -1,1 +1,106 @@
+:root {
+  --bg: #f5f6f8;
+  --surface: #fff;
+  --text: #1c2330;
+  --muted: #5d6675;
+  --border: #d5d9e0;
+  --accent: #1f5fbf;
+  --accent-text: #fff;
+  --danger: #b3261e;
+  --radius: 8px;
+}
 
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+a { color: var(--accent); }
+
+.container { max-width: 960px; margin: 0 auto; padding: 1rem; }
+
+/* Navigation: collapsible on mobile, inline from 720px */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .75rem 1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.brand { font-weight: 700; color: var(--text); text-decoration: none; }
+.nav-toggle { position: absolute; opacity: 0; pointer-events: none; }
+.nav-burger {
+  padding: .4rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.nav-toggle:focus-visible + .nav-burger { outline: 2px solid var(--accent); }
+.nav { display: none; flex-basis: 100%; flex-direction: column; gap: .25rem; }
+.nav-toggle:checked ~ .nav { display: flex; }
+.nav a, .link-button {
+  display: block;
+  padding: .6rem .25rem;
+  color: var(--text);
+  text-decoration: none;
+  font: inherit;
+}
+.link-button { background: none; border: 0; cursor: pointer; text-align: left; width: 100%; }
+.nav form { margin: 0; }
+
+@media (min-width: 720px) {
+  .nav-burger { display: none; }
+  .nav { display: flex; flex-basis: auto; flex-direction: row; align-items: center; gap: 1rem; }
+  .nav a, .link-button { padding: .25rem; width: auto; }
+}
+
+/* Cards and forms */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+.card.narrow { max-width: 28rem; margin-inline: auto; }
+h1 { font-size: 1.4rem; margin-top: 0; }
+
+fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 0 0 1rem; padding: .5rem 1rem 1rem; }
+legend { font-weight: 600; padding: 0 .4rem; }
+label { display: block; margin-top: .75rem; font-weight: 500; }
+input, select, textarea {
+  display: block;
+  width: 100%;
+  margin-top: .25rem;
+  padding: .6rem .7rem;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+button.primary {
+  margin-top: 1rem;
+  padding: .7rem 1.2rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+  width: 100%;
+}
+@media (min-width: 720px) { button.primary { width: auto; } }
+
+.error { display: block; color: var(--danger); font-weight: 500; margin-top: .25rem; }
+.hint { color: var(--muted); font-size: .9rem; margin: .5rem 0 0; }

@@ -17,6 +17,7 @@ dependencies = [
     "weasyprint",
     "uvicorn[standard]",
     "python-multipart",
+    "tzdata",
 ]
 
 [project.optional-dependencies]

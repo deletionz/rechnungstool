@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Rechnungstool{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+  <header class="topbar">
+    <a class="brand" href="/">Rechnungstool</a>
+    {% if user %}
+    <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-label="Menü">
+    <label for="nav-toggle" class="nav-burger" aria-hidden="true">Menü</label>
+    <nav class="nav">
+      <a href="/rechnungen">Rechnungen</a>
+      <a href="/kunden">Kunden</a>
+      <a href="/artikel">Artikel</a>
+      <a href="/zubehoer">Zubehör</a>
+      <a href="/einstellungen">Einstellungen</a>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="link-button">Abmelden</button>
+      </form>
+    </nav>
+    {% endif %}
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

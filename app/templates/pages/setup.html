@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Ersteinrichtung – Rechnungstool{% endblock %}
+{% macro field(name, label, type="text", autocomplete="off", required=false, inputmode=none) %}
+<label>{{ label }}
+  <input type="{{ type }}" name="{{ name }}" autocomplete="{{ autocomplete }}"
+         {% if inputmode %}inputmode="{{ inputmode }}"{% endif %}
+         {% if type != "password" %}value="{{ values.get(name, '') }}"{% endif %}
+         {% if required %}required{% endif %}>
+  {% if errors.get(name) %}<span class="error" role="alert">{{ errors[name] }}</span>{% endif %}
+</label>
+{% endmacro %}
+{% block content %}
+<section class="card">
+  <h1>Ersteinrichtung</h1>
+  <p>Willkommen! Lege dein Benutzerkonto und deine Firmendaten an. Alles lässt sich später in den Einstellungen ändern.</p>
+  <form method="post" action="/setup">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <fieldset>
+      <legend>Zugang</legend>
+      {{ field("username", "Benutzername", autocomplete="username", required=true) }}
+      {{ field("password", "Passwort (mindestens 10 Zeichen)", "password", "new-password", true) }}
+      {{ field("password2", "Passwort wiederholen", "password", "new-password", true) }}
+    </fieldset>
+
+    <fieldset>
+      <legend>Firma</legend>
+      {{ field("company_name", "Firmenname", required=true) }}
+      {{ field("owner_name", "Inhaber", required=true) }}
+      {{ field("street", "Straße und Hausnummer", required=true) }}
+      {{ field("zip_code", "PLZ", required=true) }}
+      {{ field("city", "Ort", required=true) }}
+      {{ field("tax_number", "Steuernummer") }}
+      {{ field("vat_id", "USt-IdNr.") }}
+      <p class="hint">Steuernummer oder USt-IdNr. ist Pflicht.</p>
+      {{ field("email", "E-Mail", "email") }}
+      {{ field("phone", "Telefon", "tel") }}
+    </fieldset>
+
+    <fieldset>
+      <legend>Bankverbindung</legend>
+      {{ field("bank_holder", "Kontoinhaber") }}
+      {{ field("iban", "IBAN") }}
+      {{ field("bic", "BIC") }}
+      {{ field("bank_name", "Bank") }}
+    </fieldset>
+
+    <fieldset>
+      <legend>Voreinstellungen</legend>
+      {{ field("start_seq", "Nächste Rechnungsnummer im laufenden Jahr (Standard 1)", inputmode="numeric", required=true) }}
+      {{ field("hourly_rate", "Stundensatz (€)", inputmode="decimal", required=true) }}
+      {{ field("consumables", "Verbrauchsmaterial je Druck (€)", inputmode="decimal", required=true) }}
+    </fieldset>
+
+    <button type="submit" class="primary">Einrichtung abschließen</button>
+  </form>
+</section>
+{% endblock %}

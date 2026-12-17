@@ -4,6 +4,9 @@ from fastapi.testclient import TestClient
 from app.config import Config
 from app.main import create_app
 
+TEST_USERNAME = "erika"
+TEST_PASSWORD = "geheimes-passwort-1"
+
 
 @pytest.fixture
 def config(tmp_path):
@@ -14,3 +17,51 @@ def config(tmp_path):
 def client(config):
     with TestClient(create_app(config)) as c:
         yield c
+
+
+def get_csrf(client: TestClient, path: str = "/login") -> str:
+    """Fetch a page so the CSRF cookie is set; return the token."""
+    client.get(path)
+    return client.cookies.get("rt_csrf")
+
+
+@pytest.fixture
+def setup_payload() -> dict[str, str]:
+    """Valid form data for POST /setup (fictional data only)."""
+    return {
+        "username": TEST_USERNAME,
+        "password": TEST_PASSWORD,
+        "password2": TEST_PASSWORD,
+        "company_name": "Muster 3D-Druck",
+        "owner_name": "Erika Mustermann",
+        "street": "Musterstraße 1",
+        "zip_code": "12345",
+        "city": "Musterstadt",
+        "tax_number": "12/345/67890",
+        "vat_id": "",
+        "email": "erika@example.com",
+        "phone": "",
+        "bank_holder": "Erika Mustermann",
+        "iban": "DE00 0000 0000 0000 0000 00",
+        "bic": "",
+        "bank_name": "Musterbank",
+        "start_seq": "1",
+        "hourly_rate": "15",
+        "consumables": "0,20",
+    }
+
+
+@pytest.fixture
+def auth_client(client, setup_payload):
+    """TestClient with a completed first-time setup and a logged-in session.
+
+    The CSRF token is preset as default header `X-CSRF-Token`, so later tests
+    can POST without adding a token. Username/password: TEST_USERNAME /
+    TEST_PASSWORD from this module.
+    """
+    token = get_csrf(client, "/setup")
+    r = client.post("/setup", data={**setup_payload, "csrf_token": token},
+                    follow_redirects=False)
+    assert r.status_code == 303, r.text
+    client.headers["X-CSRF-Token"] = client.cookies.get("rt_csrf")
+    return client

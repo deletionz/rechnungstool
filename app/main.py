@@ -2,14 +2,29 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from app.auth import NotAuthenticated
 from app.config import Config
-from app.db import init_engine, run_migrations
+from app.csrf import CSRF_COOKIE, new_token, verify_csrf
+from app.db import SessionLocal, init_engine, run_migrations
+from app.routes import auth as auth_routes
+from app.routes import dashboard as dashboard_routes
+from app.routes import setup as setup_routes
+from app.settings_service import get_settings
 
 STATIC_DIR = Path(__file__).parent / "static"
 DB_FILENAME = "rechnungstool.sqlite3"
+SETUP_OPEN_PATHS = ("/setup", "/static", "/healthz")
+
+
+def _is_setup_complete() -> bool:
+    with SessionLocal() as db:
+        return get_settings(db).setup_complete
 
 
 @asynccontextmanager
@@ -23,9 +38,54 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.engine.dispose()
 
 
+def _set_csrf_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(
+        CSRF_COOKIE, token, httponly=True, samesite="lax", secure=request.url.scheme == "https"
+    )
+
+
 def create_app(config: Config) -> FastAPI:
-    app = FastAPI(title="Rechnungstool", lifespan=_lifespan)
+    app = FastAPI(title="Rechnungstool", lifespan=_lifespan, dependencies=[Depends(verify_csrf)])
     app.state.config = config
+    app.state.setup_complete = False
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next) -> Response:
+        """CSRF cookie bootstrap and first-run redirect to /setup."""
+        token = request.cookies.get(CSRF_COOKIE)
+        fresh = token is None
+        if fresh:
+            token = new_token()
+        request.state.csrf_token = token
+
+        path = request.url.path
+        open_path = any(path == p or path.startswith(p + "/") for p in SETUP_OPEN_PATHS)
+        if not open_path and not app.state.setup_complete:
+            if await run_in_threadpool(_is_setup_complete):
+                app.state.setup_complete = True
+            else:
+                response: Response = RedirectResponse("/setup", status_code=303)
+                if fresh:
+                    _set_csrf_cookie(response, request, token)
+                return response
+
+        response = await call_next(request)
+        if fresh:
+            _set_csrf_cookie(response, request, token)
+        return response
+
+    # Outermost: honour X-Forwarded-Proto/For from the reverse proxy.
+    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+
+    @app.exception_handler(NotAuthenticated)
+    async def _not_authenticated(request: Request, exc: NotAuthenticated) -> Response:
+        if request.headers.get("HX-Request"):
+            return Response(status_code=204, headers={"HX-Redirect": "/login"})
+        return RedirectResponse("/login", status_code=303)
+
+    app.include_router(setup_routes.router)
+    app.include_router(auth_routes.router)
+    app.include_router(dashboard_routes.router)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
