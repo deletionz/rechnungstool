@@ -4,17 +4,20 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     DATA_DIR=/data \
-    TZ=Europe/Berlin
+    TZ=Europe/Berlin \
+    XDG_CACHE_HOME=/tmp/.cache
 
-# WeasyPrint needs Pango/HarfBuzz; fonts-dejavu-core gives the PDFs a real font.
+# WeasyPrint needs Pango/HarfBuzz; fonts-dejavu-core gives the PDFs a real font; tzdata gives
+# the OS zoneinfo for TZ (XDG_CACHE_HOME: fontconfig needs a writable cache as user 568).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b fonts-dejavu-core \
+        libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b fonts-dejavu-core tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Pinned versions from requirements.lock. Editable install keeps templates, static files and\n# alembic/ next to the code (db.py locates alembic/ relative to the app package).
+# Pinned versions from requirements.lock. Editable install keeps templates, static files and
+# alembic/ next to the code (db.py locates alembic/ relative to the app package).
 COPY pyproject.toml requirements.lock ./
 COPY app ./app
 RUN pip install -c requirements.lock -e .
