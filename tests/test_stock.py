@@ -15,8 +15,10 @@ def _accessory(db, name="Magnet 6x2", stock=0, min_stock=0, unit_cost="0.08") ->
     return acc
 
 
-def _invoice_with_line(db, accessories, quantity=3, kind="print", number="2026-001") -> Invoice:
-    inv = Invoice(kind="invoice", status="open", number=number)
+def _invoice_with_line(db, accessories, quantity=3, kind="print", number="2026-001",
+                       finalize=True) -> Invoice:
+    # Lines can only be added while the invoice is a draft (finalize guard), so open it last.
+    inv = Invoice(kind="invoice", status="draft")
     db.add(inv)
     db.flush()
     snapshot = None if accessories is None else {"accessories": accessories}
@@ -26,6 +28,8 @@ def _invoice_with_line(db, accessories, quantity=3, kind="print", number="2026-0
             quantity=quantity, calc_snapshot=snapshot,
         )  # fmt: skip
     )
+    if finalize:
+        inv.status, inv.number = "open", number
     db.commit()
     return inv
 
@@ -82,7 +86,7 @@ def test_book_invoice_uses_snapshot_quantities(client):
 def test_book_invoice_skips_lines_without_accessories_and_missing_accessories(client):
     with SessionLocal() as db:
         acc = _accessory(db, stock=5)
-        inv = _invoice_with_line(db, None, kind="fixed")
+        inv = _invoice_with_line(db, None, kind="fixed", finalize=False)
         db.add(InvoiceLine(invoice_id=inv.id, position=2, kind="print", quantity=1, calc_snapshot={"accessories": []}))
         db.add(
             InvoiceLine(
@@ -93,6 +97,7 @@ def test_book_invoice_skips_lines_without_accessories_and_missing_accessories(cl
                 ]},
             )  # fmt: skip
         )
+        inv.status, inv.number = "open", "2026-001"
         db.commit()
         book_invoice(db, inv, -1, NOW)
         db.commit()

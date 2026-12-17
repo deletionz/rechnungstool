@@ -13,6 +13,7 @@ from app.config import Config
 from app.csrf import CSRF_COOKIE, is_valid_token, new_token, session_csrf_token, verify_csrf
 from app.db import SessionLocal, init_engine, run_migrations
 from app.invoices import DraftError
+from app.models import ImmutableInvoiceError
 from app.routes import accessories as accessory_routes
 from app.routes import articles as article_routes
 from app.routes import auth as auth_routes
@@ -109,6 +110,10 @@ def create_app(config: Config) -> FastAPI:
     @app.exception_handler(DraftError)
     async def _not_a_draft(request: Request, exc: DraftError) -> Response:
         return Response(str(exc), status_code=409)
+
+    @app.exception_handler(ImmutableInvoiceError)
+    async def _immutable(request: Request, exc: ImmutableInvoiceError) -> Response:
+        return Response(str(exc), status_code=409)  # e.g. edit raced with finalizing
 
     app.include_router(setup_routes.router)
     app.include_router(auth_routes.router)

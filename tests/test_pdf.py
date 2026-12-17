@@ -158,6 +158,24 @@ def test_store_pdf_never_overwrites(tmp_path):
     assert (tmp_path / "invoices" / "2026-001.pdf").read_bytes() == b"first"
 
 
+@pytest.mark.parametrize("bad", ["../2026-001", "2026-01", "abc", "2026-001/x", "2026-001.pdf",
+                                 "", "20261-001", "2026-001\n"])  # fmt: skip
+def test_store_pdf_rejects_bad_numbers(tmp_path, bad):
+    with pytest.raises(ValueError):
+        store_pdf(tmp_path, bad, b"%PDF")
+    assert not (tmp_path / "invoices").exists() or list((tmp_path / "invoices").iterdir()) == []
+
+
+def test_store_pdf_accepts_four_digit_seq(tmp_path):
+    assert store_pdf(tmp_path, "2027-1000", b"%PDF") == "2027-1000.pdf"
+
+
+def test_store_pdf_removes_partial_file(tmp_path):
+    with pytest.raises(TypeError):
+        store_pdf(tmp_path, "2026-001", "kein bytes-Objekt")  # write() fails after open
+    assert not (tmp_path / "invoices" / "2026-001.pdf").exists()
+
+
 def _pdf_text(data: bytes) -> str:
     from pypdf import PdfReader
 

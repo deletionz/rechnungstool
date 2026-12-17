@@ -1,21 +1,41 @@
-"""Invoice drafts and their lines (finalizing, payment and cancellation come in later tasks).
+"""Invoice drafts, their lines and finalizing (payment and cancellation come in later tasks).
 
 Drafts never store prices: `InvoiceLine.unit_price` / `line_total` stay NULL and every display
-computes them live from the current settings, article and line overrides.
+computes them live from the current settings, article and line overrides. Finalizing freezes
+them together with number, snapshots and PDF.
 """
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.filaments import NoFilamentPrice, article_price
-from app.models import Article, Invoice, InvoiceLine, ShippingMethod
-from app.pricing import PriceResult, profit_eur
+from app.db import lock_for_write
+from app.filaments import NoFilamentPrice, article_calc
+from app.models import (
+    Accessory,
+    AppSettings,
+    Article,
+    ArticleAccessory,
+    Customer,
+    Invoice,
+    InvoiceLine,
+    ShippingMethod,
+)
+from app.numbering import allocate_number
+from app.pdf import InvoiceDocument, document_from_invoice, render_invoice_pdf, store_pdf
+from app.pricing import CalcParams, PriceResult, params_to_dict, profit_eur, result_to_dict
 from app.settings_service import default_shipping, get_settings
+from app.snapshot import build_company_snapshot, build_customer_snapshot
+from app.stock import book_invoice
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from app.bambuddy import BambuddyClient
@@ -36,12 +56,22 @@ class DraftError(ValueError):
     """The invoice is not a draft or a value is not allowed."""
 
 
+class InvoiceError(ValueError):
+    """Finalizing is not possible; the message is shown to the user."""
+
+
+class AlreadyFinalized(InvoiceError):
+    def __init__(self) -> None:
+        super().__init__("Rechnung ist bereits finalisiert")
+
+
 class DraftLine(NamedTuple):
     line: InvoiceLine
     unit_price: Decimal | None  # None = cannot be priced (see `problem`)
     line_total: Decimal | None
     profit: Decimal | None  # None = unknown (fixed/free lines, unpriced lines)
     problem: str | None = None
+    calc: "tuple[CalcParams, PriceResult] | None" = None  # print lines priced by the formula
 
 
 @dataclass
@@ -175,8 +205,11 @@ def delete_line(db: Session, line: InvoiceLine) -> None:
 
 
 def delete_draft(db: Session, invoice: Invoice) -> None:
+    """Delete a draft with its lines (ORM deletes, so the finalize guard checks them)."""
     require_draft(invoice)
-    db.execute(delete(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id))
+    for line in db.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id)):
+        db.delete(line)
+    db.flush()  # lines first (no ORM relationship orders the deletes)
     db.delete(invoice)
     db.commit()
 
@@ -186,13 +219,21 @@ def compute_line(db: Session, line: InvoiceLine, client: "BambuddyClient | None"
 
     Same path as the article calculation: settings <- article overrides <- line overrides.
     """
+    calc = compute_line_calc(db, line, client)
+    return None if calc is None else calc[1]
+
+
+def compute_line_calc(
+    db: Session, line: InvoiceLine, client: "BambuddyClient | None"
+) -> tuple[CalcParams, PriceResult] | None:
+    """`compute_line` plus the effective calculation parameters."""
     if line.kind != "print" or line.article_id is None:
         return None
     article = db.get(Article, line.article_id)
     if article is None or article.kind != "print":
         return None
     try:
-        return article_price(
+        return article_calc(
             db, article, client, line.quantity,
             overrides={
                 "wear": line.wear, "profit": line.profit, "discount": line.discount,
@@ -213,8 +254,10 @@ def _price_line(db: Session, line: InvoiceLine, client: "BambuddyClient | None")
     unit_price: Decimal | None = None
     profit: Decimal | None = None
     problem: str | None = None
+    calc = None
     if line.kind == "print":
-        result = compute_line(db, line, client)
+        calc = compute_line_calc(db, line, client)
+        result = None if calc is None else calc[1]
         if result is not None:
             unit_price = result.unit_price
             profit = profit_eur(result, line.quantity)
@@ -239,7 +282,7 @@ def _price_line(db: Session, line: InvoiceLine, client: "BambuddyClient | None")
         if unit_price is None:
             problem = "Bitte einen Preis angeben"
     total = None if unit_price is None else _cent(unit_price * line.quantity)
-    return DraftLine(line, unit_price, total, profit, problem)
+    return DraftLine(line, unit_price, total, profit, problem, calc)
 
 
 def draft_totals(db: Session, invoice: Invoice, client: "BambuddyClient | None") -> DraftTotals:
@@ -256,3 +299,142 @@ def draft_totals(db: Session, invoice: Invoice, client: "BambuddyClient | None")
         total=sum_lines + shipping,
         profit=sum((x.profit or _ZERO for x in priced), _ZERO),
     )
+
+
+# ---- finalizing -------------------------------------------------------------------------
+
+Renderer = Callable[[InvoiceDocument, Path | None], bytes]
+
+
+def _bom_snapshot(db: Session, line: InvoiceLine) -> list[dict]:
+    """Accessories of a print line's article as frozen at finalizing (booked from this list)."""
+    if line.kind != "print" or line.article_id is None:
+        return []
+    article = db.get(Article, line.article_id)
+    if article is None or article.kind != "print":
+        return []
+    rows = db.execute(
+        select(ArticleAccessory.accessory_id, ArticleAccessory.qty_per_piece, Accessory.name,
+               Accessory.unit_cost)
+        .join(Accessory, Accessory.id == ArticleAccessory.accessory_id)
+        .where(ArticleAccessory.article_id == article.id)
+        .order_by(ArticleAccessory.id)
+    ).all()  # fmt: skip
+    return [
+        {"accessory_id": acc_id, "name": name, "qty_per_piece": qty, "unit_cost": str(cost)}
+        for acc_id, qty, name, cost in rows
+    ]
+
+
+def _set_aside_orphan(path: Path) -> None:
+    """Rename a leftover file of a number that was never committed (e.g. crash before commit).
+
+    Only called under the write lock for a freshly allocated number, so no finalized invoice
+    can refer to the file; it is kept (renamed) instead of deleted, just in case.
+    """
+    if path.exists():
+        orphan = path.with_name(f"{path.name}.orphan-{datetime.now():%Y%m%d%H%M%S%f}")
+        path.rename(orphan)
+        log.warning("Verwaiste Datei %s nach %s verschoben", path.name, orphan.name)
+
+
+def _copy_logo(data_dir: Path, settings: AppSettings, number: str, written: list[Path]) -> Path | None:
+    """Copy the current logo to `invoices/assets/{number}-logo.<ext>`; None without logo."""
+    name = settings.logo_filename
+    if not name:
+        return None
+    source = data_dir / "uploads" / name
+    if Path(name).name != name or not source.is_file():
+        log.warning("Logo-Datei fehlt, Rechnung %s wird ohne Logo erstellt", number)
+        return None
+    target = data_dir / "invoices" / "assets" / f"{number}-logo{source.suffix.lower()}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _set_aside_orphan(target)
+    data = source.read_bytes()
+    with open(target, "xb") as f:
+        written.append(target)
+        f.write(data)
+    return target
+
+
+def finalize_invoice(
+    db: Session,
+    invoice_id: int,
+    today: date,
+    client: "BambuddyClient | None",
+    *,
+    data_dir: Path,
+    render: Renderer = render_invoice_pdf,
+    now: datetime | None = None,
+) -> Invoice:
+    """Turn a draft into a numbered, immutable invoice with PDF, in one transaction.
+
+    Takes SQLite's write lock first (BEGIN IMMEDIATE), so a second, concurrent attempt waits and
+    then sees the finalized status (`AlreadyFinalized`). Freezes dates, number, line prices with
+    their calculation, shipping, total, company/customer snapshots and logo; renders and stores
+    the PDF; books the accessories; sets status "open". On any error everything is rolled back
+    and files written so far are removed. Pending changes of the session are flushed into (and
+    committed or rolled back with) this transaction.
+    """
+    data_dir = Path(data_dir)
+    now = now or datetime.now()
+    get_settings(db)  # make sure the settings row exists (would commit on its own otherwise)
+    written: list[Path] = []
+    try:
+        db.flush()
+        lock_for_write(db)
+        db.expire_all()  # everything below is read fresh under the lock
+        invoice = db.get(Invoice, invoice_id)
+        if invoice is None:
+            raise InvoiceError("Rechnung nicht gefunden")
+        if invoice.status != "draft":
+            raise AlreadyFinalized
+        customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
+        if customer is None:
+            raise InvoiceError("Bitte zuerst einen Kunden auswählen.")
+        totals = draft_totals(db, invoice, client)
+        if not totals.lines:
+            raise InvoiceError("Bitte mindestens eine Position anlegen.")
+        if totals.has_problems:
+            details = "; ".join(
+                f"Position {x.line.position}: {x.problem}" for x in totals.lines if x.problem
+            )
+            raise InvoiceError(f"Bitte zuerst alle Positionen mit einem Preis versehen ({details}).")
+
+        invoice.invoice_date = today
+        if invoice.delivery_date is None:
+            invoice.delivery_date = today
+        seq, number = allocate_number(db, today.year)
+        invoice.year, invoice.seq, invoice.number = today.year, seq, number
+        for row in totals.lines:
+            line = row.line
+            line.unit_price = row.unit_price
+            line.line_total = row.line_total
+            snapshot: dict = {}
+            if row.calc is not None:
+                params, result = row.calc
+                snapshot = {"params": params_to_dict(params), "result": result_to_dict(result)}
+            snapshot["accessories"] = _bom_snapshot(db, line)
+            line.calc_snapshot = snapshot
+        invoice.total = totals.total
+        settings = get_settings(db)
+        logo = _copy_logo(data_dir, settings, number, written)
+        invoice.company_snapshot = build_company_snapshot(
+            settings, logo.relative_to(data_dir).as_posix() if logo else None
+        )
+        invoice.customer_snapshot = build_customer_snapshot(customer)
+        db.flush()  # constraint errors surface before the PDF is written
+
+        pdf = render(document_from_invoice(invoice), logo)
+        _set_aside_orphan(data_dir / "invoices" / f"{number}.pdf")
+        invoice.pdf_filename = store_pdf(data_dir, number, pdf)
+        written.append(data_dir / "invoices" / invoice.pdf_filename)
+        book_invoice(db, invoice, -1, now)
+        invoice.status = "open"  # last: later flushes of this transaction would be refused
+        db.commit()
+    except BaseException:
+        db.rollback()
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
+    return invoice

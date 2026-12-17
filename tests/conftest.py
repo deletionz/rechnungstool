@@ -56,6 +56,34 @@ def setup_payload() -> dict[str, str]:
 
 
 @pytest.fixture
+def file_db(tmp_path):
+    """Migrated SQLite file under tmp_path with the settings row; returns the db path.
+
+    `SessionLocal` is bound to it, so several sessions/threads can use the same file.
+    """
+    from app.db import SessionLocal, init_engine, run_migrations
+    from app.models import AppSettings
+
+    db_path = tmp_path / "test.sqlite3"
+    run_migrations(db_path)
+    engine = init_engine(db_path)
+    with SessionLocal() as s:
+        s.add(AppSettings(id=1))
+        s.commit()
+    yield db_path
+    engine.dispose()
+
+
+@pytest.fixture
+def db(file_db):
+    """A session on the migrated test database (see `file_db`)."""
+    from app.db import SessionLocal
+
+    with SessionLocal() as session:
+        yield session
+
+
+@pytest.fixture
 def make_draft(client):
     """Factory creating a draft invoice directly through the models.
 

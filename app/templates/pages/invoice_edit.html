@@ -95,5 +95,7 @@
   {% include "partials/invoice_totals.html" %}
 </section>
 
+<p><a class="button primary" href="/rechnungen/{{ invoice.id }}/finalisieren">Rechnung finalisieren …</a></p>
+
 <p><a href="/rechnungen">Zurück zur Liste</a> · <a href="/rechnungen/{{ invoice.id }}/loeschen">Entwurf löschen</a></p>
 {% endblock %}

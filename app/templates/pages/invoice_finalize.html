@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Rechnung finalisieren – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Rechnung finalisieren</h1>
+<section class="card narrow">
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <dl class="calc">
+    <dt>Kunde</dt><dd>{{ customer.name if customer else "– kein Kunde gewählt –" }}</dd>
+    <dt>Positionen</dt><dd>{{ totals.lines|length }}</dd>
+    <dt>Summe</dt><dd><strong>{{ format_eur(totals.total) }}</strong></dd>
+  </dl>
+  <p>Die Rechnung bekommt jetzt ihre Nummer, das heutige Datum und ein PDF.
+     Danach lässt sie sich <strong>nicht mehr ändern</strong> – Fehler nur noch per Storno.</p>
+  <form method="post" action="/rechnungen/{{ invoice.id }}/finalisieren">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary">Jetzt finalisieren</button>
+    <a href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}

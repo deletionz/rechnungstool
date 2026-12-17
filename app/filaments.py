@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Accessory, Article, ArticleAccessory, LocalFilament
-from app.pricing import PriceResult, PrintJob, RoundingMode, calculate
+from app.pricing import CalcParams, PriceResult, PrintJob, RoundingMode, calculate
 from app.settings_service import calc_params_from_settings, get_settings
 
 if TYPE_CHECKING:
@@ -86,7 +86,7 @@ def accessory_cost_per_piece(db: Session, article_id: int | None) -> Decimal:
     ).all()
     return accessory_cost_for(db, {a: q for a, q in rows})
 
-def price_for_values(
+def calc_for_values(
     db: Session,
     *,
     grams: Decimal,
@@ -101,17 +101,26 @@ def price_for_values(
     consumables: Decimal | None = None,
     manual_price: Decimal | None = None,
     rounding_enabled: bool = True,
-) -> PriceResult:
-    """Combine settings with per-article overrides (None = use the settings default)."""
+) -> tuple[CalcParams, PriceResult]:
+    """Combine settings with per-article overrides (None = use the settings default).
+
+    Returns the effective parameters together with the result (frozen at finalizing).
+    """
     settings = get_settings(db)
     params = calc_params_from_settings(settings, filament_price_per_kg)
     overrides = {"wear": wear, "profit": profit, "discount": discount, "consumables": consumables}
     params = replace(params, **{k: v for k, v in overrides.items() if v is not None})
     job = PrintJob(grams, print_minutes, labor_minutes, pieces_per_plate, accessory_cost)
-    return calculate(
+    result = calculate(
         job, params, RoundingMode(settings.rounding_mode),
         rounding_enabled=rounding_enabled, manual_price=manual_price,
     )  # fmt: skip
+    return params, result
+
+
+def price_for_values(db: Session, **values) -> PriceResult:
+    """Like `calc_for_values`, only the result."""
+    return calc_for_values(db, **values)[1]
 
 
 def article_price(
@@ -130,10 +139,23 @@ def article_price(
     wear, profit, discount, consumables, manual_price, rounding_enabled) layer on top of the
     article's own overrides; a None value means "inherit from the article".
     """
+    return article_calc(db, article, client, quantity, bom=bom, overrides=overrides)[1]
+
+
+def article_calc(
+    db: Session,
+    article: Article,
+    client: "BambuddyClient | None",
+    quantity: int = 1,
+    *,
+    bom: dict[int, int] | None = None,
+    overrides: dict[str, Decimal | bool | None] | None = None,
+) -> tuple[CalcParams, PriceResult]:
+    """`article_price` plus the effective calculation parameters."""
     if article.kind != "print":
         raise ValueError("Nur Druckprodukte werden kalkuliert")
     ov = {k: v for k, v in (overrides or {}).items() if v is not None}
-    return price_for_values(
+    return calc_for_values(
         db,
         grams=article.grams or Decimal("0"),
         print_minutes=Decimal(article.print_minutes or 0),

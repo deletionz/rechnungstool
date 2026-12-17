@@ -16,7 +16,7 @@
       {% if invoice.status == "draft" %}
       <a href="/rechnungen/{{ invoice.id }}"><strong>Entwurf</strong></a>
       {% else %}
-      <strong>{{ invoice.number }}</strong>
+      <a href="/rechnungen/{{ invoice.id }}"><strong>{{ invoice.number }}</strong></a>
       {% endif %}
       <span class="hint">{{ customer_name or "ohne Kunde" }}</span>
     </li>

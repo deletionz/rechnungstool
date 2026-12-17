@@ -1,6 +1,7 @@
 """Invoice PDF: document model, HTML template rendering, WeasyPrint and storage."""
 
 import base64
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -113,11 +114,26 @@ def render_invoice_pdf(doc: InvoiceDocument, logo_path: Path | None) -> bytes:
     return HTML(string=html, url_fetcher=_safe_url_fetcher).write_pdf()
 
 
+NUMBER_RE = re.compile(r"[0-9]{4}-[0-9]{3,}")
+
+
 def store_pdf(data_dir: Path, number: str, data: bytes) -> str:
-    """Write `invoices/{number}.pdf` exclusively; an existing file is never overwritten."""
+    """Write `invoices/{number}.pdf` exclusively; an existing file is never overwritten.
+
+    `number` must look like `JJJJ-NNN` (ValueError otherwise). A file that could not be written
+    completely is removed again.
+    """
+    if not NUMBER_RE.fullmatch(number):
+        raise ValueError(f"Ungültige Rechnungsnummer: {number!r}")
     directory = Path(data_dir) / "invoices"
     directory.mkdir(parents=True, exist_ok=True)
     filename = f"{number}.pdf"
-    with open(directory / filename, "xb") as f:
-        f.write(data)
+    path = directory / filename
+    f = open(path, "xb")  # FileExistsError: someone else's file, leave it alone
+    try:
+        with f:
+            f.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
     return filename

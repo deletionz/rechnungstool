@@ -1,10 +1,11 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, ForeignKey, Index, Integer, String, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import JSON, ForeignKey, Index, Integer, String, UniqueConstraint, event, select
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
+from sqlalchemy.orm import attributes as orm_attributes
 
-from app.db import Base, DecimalText
+from app.db import Base, DecimalText, lock_for_write
 
 D = Decimal
 
@@ -191,6 +192,11 @@ class Invoice(Base):
     pdf_filename: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(default=_now)
 
+    # Read-only view of the lines (sorted); lines are added/removed through InvoiceLine itself.
+    lines: Mapped[list["InvoiceLine"]] = relationship(
+        order_by="InvoiceLine.position", viewonly=True
+    )
+
 
 class InvoiceLine(Base):
     __tablename__ = "invoice_lines"
@@ -219,3 +225,93 @@ class NumberCounter(Base):
 
     year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     last_seq: Mapped[int] = mapped_column(default=0)
+
+
+# ---- protection of finalized invoices ---------------------------------------------------
+
+MUTABLE_AFTER_FINALIZE = frozenset({"status", "paid_date"})
+_PROTECTED_TABLES = frozenset({Invoice.__tablename__, InvoiceLine.__tablename__})
+
+
+class ImmutableInvoiceError(Exception):
+    """Attempt to change or delete a finalized invoice or its lines."""
+
+    def __init__(self, message: str = "Finalisierte Rechnungen können nicht geändert werden") -> None:
+        super().__init__(message)
+
+
+def _changed_keys(obj: object) -> set[str]:
+    state = orm_attributes.instance_state(obj)
+    return {
+        attr.key for attr in state.attrs
+        if attr.key in state.mapper.column_attrs and attr.history.has_changes()
+    }  # fmt: skip
+
+
+def _old_value(obj: object, key: str) -> object:
+    history = orm_attributes.instance_state(obj).attrs[key].history
+    return history.deleted[0] if history.deleted else getattr(obj, key)
+
+
+@event.listens_for(Session, "before_flush")
+def _protect_finalized_invoices(session: Session, flush_context, instances) -> None:
+    """Only `status` and `paid_date` of a non-draft invoice may change; its lines never.
+
+    The status is read from the database (under the write lock), not from the session, so a
+    session that still holds a stale "draft" cannot change an invoice that was finalized
+    meanwhile. Finalizing itself (draft -> open together with all frozen values in one flush)
+    passes, because the stored status is still "draft".
+    """
+    invoices: list[tuple[Invoice, set[str] | None]] = []  # (invoice, changed keys | None=delete)
+    line_invoice_ids: set[int] = set()
+    for obj in session.dirty:
+        if isinstance(obj, Invoice):
+            keys = _changed_keys(obj)
+            if keys:
+                invoices.append((obj, keys))
+        elif isinstance(obj, InvoiceLine) and _changed_keys(obj):
+            line_invoice_ids.update({obj.invoice_id, _old_value(obj, "invoice_id")})
+    for obj in session.deleted:
+        if isinstance(obj, Invoice):
+            invoices.append((obj, None))
+        elif isinstance(obj, InvoiceLine):
+            line_invoice_ids.update({obj.invoice_id, _old_value(obj, "invoice_id")})
+    for obj in session.new:
+        if isinstance(obj, InvoiceLine):
+            line_invoice_ids.add(obj.invoice_id)
+    ids = {inv.id for inv, _ in invoices if inv.id is not None} | line_invoice_ids
+    ids.discard(None)
+    if not ids:
+        return
+    lock_for_write(session)
+    stored = dict(
+        session.connection().execute(
+            select(Invoice.__table__.c.id, Invoice.__table__.c.status).where(
+                Invoice.__table__.c.id.in_(ids)
+            )
+        ).all()
+    )
+
+    def is_final(invoice_id: int | None) -> bool:
+        return invoice_id is not None and stored.get(invoice_id, "draft") != "draft"
+
+    for inv, keys in invoices:
+        if not is_final(inv.id):
+            continue
+        if keys is None:
+            raise ImmutableInvoiceError("Finalisierte Rechnungen können nicht gelöscht werden")
+        if keys - MUTABLE_AFTER_FINALIZE or inv.status == "draft":
+            raise ImmutableInvoiceError()
+    if any(is_final(i) for i in line_invoice_ids):
+        raise ImmutableInvoiceError("Positionen finalisierter Rechnungen sind unveränderbar")
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _no_bulk_invoice_changes(state) -> None:
+    """Bulk UPDATE/DELETE would bypass the flush guard: not allowed on invoices and lines."""
+    if state.is_update or state.is_delete:
+        table = getattr(state.statement, "table", None)
+        if getattr(table, "name", None) in _PROTECTED_TABLES:
+            raise ImmutableInvoiceError(
+                "Rechnungen und Positionen nur einzeln über die Anwendung ändern"
+            )

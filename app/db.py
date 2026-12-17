@@ -35,19 +35,56 @@ class DecimalText(TypeDecorator):
 
 SessionLocal = sessionmaker(autoflush=False, expire_on_commit=False)
 
+# Transaction control (SQLAlchemy recipe for pysqlite): the driver runs with
+# `isolation_level=None` and we emit BEGIN ourselves. Like the driver's own legacy mode, a
+# normal transaction emits a deferred BEGIN only before its first writing statement, so pure
+# reads never hold a snapshot that could later fail to upgrade to a write lock. A transaction
+# can instead take SQLite's write lock up front with BEGIN IMMEDIATE (see `lock_for_write`).
+_PENDING_BEGIN = "rt_pending_begin"
+_READ_PREFIXES = ("SELECT", "PRAGMA")
+
 
 def init_engine(db_path: Path) -> Engine:
     engine = create_engine(f"sqlite:///{Path(db_path).as_posix()}")
 
     @event.listens_for(engine, "connect")
     def _pragmas(dbapi_conn, _record) -> None:
+        dbapi_conn.isolation_level = None  # we emit BEGIN ourselves (see below)
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
         cur.execute("PRAGMA journal_mode=WAL")
         cur.close()
 
+    @event.listens_for(engine, "begin")
+    def _begin(conn) -> None:
+        conn.info[_PENDING_BEGIN] = True  # BEGIN is emitted lazily or by lock_for_write()
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _lazy_begin(conn, cursor, statement, parameters, context, executemany) -> None:
+        if conn.info.get(_PENDING_BEGIN) and not statement.lstrip().upper().startswith(_READ_PREFIXES):
+            conn.info[_PENDING_BEGIN] = False
+            cursor.execute("BEGIN")
+
+    @event.listens_for(engine, "commit")
+    @event.listens_for(engine, "rollback")
+    def _end(conn) -> None:
+        conn.info[_PENDING_BEGIN] = False
+
     SessionLocal.configure(bind=engine)
     return engine
+
+
+def lock_for_write(session: Session) -> None:
+    """Make sure the session's transaction holds SQLite's write lock (BEGIN IMMEDIATE).
+
+    Waits (busy timeout) while another connection writes. Afterwards no other connection can
+    commit until this transaction ends, and every read sees the latest committed data. If the
+    transaction has already written, it holds the lock anyway.
+    """
+    conn = session.connection()
+    if conn.info.get(_PENDING_BEGIN):
+        conn.info[_PENDING_BEGIN] = False
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 def get_db() -> Iterator[Session]:

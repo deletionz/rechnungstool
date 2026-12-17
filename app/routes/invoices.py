@@ -1,25 +1,33 @@
+import logging
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Path, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import Path as PathParam
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
 from app.db import get_db
 from app.invoices import (
+    AlreadyFinalized,
     DraftError,
+    InvoiceError,
     add_free_line,
     add_line_from_article,
     create_draft,
     delete_draft,
     delete_line,
     draft_totals,
+    finalize_invoice,
     set_shipping,
     update_line,
 )
+from app.pdf import render_invoice_pdf
 from app.models import Article, Customer, Invoice, InvoiceLine, ShippingMethod, User
 from app.numbers import (
     UNITS,
@@ -33,9 +41,11 @@ from app.numbers import (
 from app.templating import render
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 # Ids are bounded so absurd values give 422 instead of an SQLite overflow.
-Id = Annotated[int, Path(ge=1, le=2_147_483_647)]
+Id = Annotated[int, PathParam(ge=1, le=2_147_483_647)]
+STATUS_LABELS = {"open": "offen", "paid": "bezahlt", "cancelled": "storniert", "closed": "abgeschlossen"}
 _CENT = Decimal("0.01")
 MAX_PAYMENT_DAYS = 3650
 MSG_AMOUNT = "Bitte einen Betrag (0 oder mehr) angeben."
@@ -137,9 +147,86 @@ def invoice_edit(
     db: Session = Depends(get_db),
 ) -> Response:
     invoice = _get_invoice(db, invoice_id)
-    if invoice.status != "draft":
-        return RedirectResponse("/rechnungen", status_code=303)  # detail page: Task 12
+    if invoice.status != "draft":  # read-only view (full detail page: Task 12)
+        return render(
+            request, "pages/invoice_view.html", user=user, invoice=invoice,
+            status_label=STATUS_LABELS.get(invoice.status, invoice.status), format_eur=format_eur,
+        )  # fmt: skip
     return _page(request, user, db, invoice)
+
+
+def _confirm_page(
+    request: Request, user: User, db: Session, invoice: Invoice, error: str | None = None,
+    status_code: int = 200,
+) -> Response:  # fmt: skip
+    customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
+    return render(
+        request, "pages/invoice_finalize.html", status_code, user=user, invoice=invoice,
+        customer=customer, totals=draft_totals(db, invoice, None), error=error,
+        format_eur=format_eur,
+    )  # fmt: skip
+
+
+@router.get("/rechnungen/{invoice_id}/finalisieren")
+def invoice_finalize_confirm(
+    invoice_id: Id, request: Request, user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    invoice = _get_invoice(db, invoice_id)
+    if invoice.status != "draft":
+        return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
+    return _confirm_page(request, user, db, invoice)
+
+
+@router.post("/rechnungen/{invoice_id}/finalisieren")
+def invoice_finalize(
+    invoice_id: Id, request: Request, user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    _get_invoice(db, invoice_id)
+    config = request.app.state.config
+    try:
+        now = datetime.now(ZoneInfo(config.tz))
+    except (ZoneInfoNotFoundError, ValueError):
+        now = datetime.now().astimezone()
+    render_pdf = getattr(request.app.state, "pdf_renderer", None) or render_invoice_pdf
+    try:
+        finalize_invoice(
+            db, invoice_id, now.date(), None, data_dir=config.data_dir, render=render_pdf,
+            now=now.replace(tzinfo=None),
+        )  # fmt: skip
+    except AlreadyFinalized:  # double tap / second tab: show the result of the first one
+        return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
+    except InvoiceError as exc:
+        invoice = _get_invoice(db, invoice_id)
+        return _confirm_page(request, user, db, invoice, error=str(exc), status_code=422)
+    except Exception:
+        log.exception("Finalisieren von Rechnung %s fehlgeschlagen", invoice_id)
+        invoice = _get_invoice(db, invoice_id)
+        return _confirm_page(
+            request, user, db, invoice, status_code=500,
+            error="Das Finalisieren ist fehlgeschlagen (z. B. beim Erzeugen des PDFs). "
+                  "Es wurde nichts gespeichert – bitte später erneut versuchen.",
+        )  # fmt: skip
+    return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
+
+
+@router.get("/rechnungen/{invoice_id}/pdf")
+def invoice_pdf(
+    invoice_id: Id, request: Request, user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    invoice = _get_invoice(db, invoice_id)
+    name = invoice.pdf_filename
+    if invoice.status == "draft" or not name or Path(name).name != name:
+        raise HTTPException(status_code=404, detail="Kein PDF vorhanden")
+    path = request.app.state.config.data_dir / "invoices" / name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="PDF-Datei fehlt")
+    return FileResponse(
+        path, media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="Rechnung-{invoice.number}.pdf"'},
+    )  # fmt: skip
 
 
 @router.post("/rechnungen/{invoice_id}/kopf")

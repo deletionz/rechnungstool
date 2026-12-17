@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Rechnung {{ invoice.number }} – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Rechnung {{ invoice.number }}</h1>
+<section class="card">
+  <dl class="calc">
+    <dt>Status</dt><dd>{{ status_label }}</dd>
+    <dt>Rechnungsdatum</dt><dd>{{ invoice.invoice_date.strftime("%d.%m.%Y") if invoice.invoice_date else "–" }}</dd>
+    <dt>Lieferdatum</dt><dd>{{ invoice.delivery_date.strftime("%d.%m.%Y") if invoice.delivery_date else "–" }}</dd>
+    <dt>Kunde</dt><dd>{{ (invoice.customer_snapshot or {}).get("name", "–") }}</dd>
+  </dl>
+  {% if invoice.pdf_filename %}<p><a class="button primary" href="/rechnungen/{{ invoice.id }}/pdf" target="_blank" rel="noopener">PDF öffnen</a></p>{% endif %}
+</section>
+<section class="card">
+  <h2>Positionen</h2>
+  <ul class="list">
+    {% for line in invoice.lines %}
+    <li>{{ line.quantity }} {{ line.unit }} {{ line.description }}
+      {% if line.line_total is not none %}<span class="hint">je {{ format_eur(line.unit_price) }}</span> <strong>{{ format_eur(line.line_total) }}</strong>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  <dl class="calc">
+    {% if invoice.shipping_amount %}<dt>Versand{% if invoice.shipping_name %} ({{ invoice.shipping_name }}){% endif %}</dt><dd>{{ format_eur(invoice.shipping_amount) }}</dd>{% endif %}
+    {% if invoice.total is not none %}<dt>Summe</dt><dd><strong>{{ format_eur(invoice.total) }}</strong></dd>{% endif %}
+  </dl>
+  <p class="hint">Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.</p>
+</section>
+<p><a href="/rechnungen">Zurück zur Liste</a></p>
+{% endblock %}

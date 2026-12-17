@@ -310,7 +310,9 @@ def test_finalized_invoice_is_not_editable_here(auth_client):
         db.add(inv)
         db.commit()
         iid = inv.id
-    assert auth_client.get(f"/rechnungen/{iid}", follow_redirects=False).status_code in (303, 404)
+    view = auth_client.get(f"/rechnungen/{iid}", follow_redirects=False)
+    assert view.status_code == 200  # read-only view
+    assert "/kopf" not in view.text and "/positionen" not in view.text
     r = auth_client.post(f"/rechnungen/{iid}/kopf", data={"payment_days": "5"}, follow_redirects=False)
     assert r.status_code in (404, 409)
     assert auth_client.post(f"/rechnungen/{iid}/loeschen", follow_redirects=False).status_code in (404, 409)
