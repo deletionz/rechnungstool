@@ -19,40 +19,7 @@
 {% endif %}
 
 <section class="card">
-  <form method="post" action="/rechnungen/{{ invoice.id }}/kopf">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Kunde
-      <select name="customer_id">
-        <option value="">– bitte wählen –</option>
-        {% for c in customers %}
-        <option value="{{ c.id }}" {% if header.customer_id == c.id|string %}selected{% endif %}>{{ c.name }}{% if c.company %} ({{ c.company }}){% endif %}</option>
-        {% endfor %}
-      </select>
-      {% if errors.get("customer_id") %}<span class="error" role="alert">{{ errors["customer_id"] }}</span>{% endif %}
-    </label>
-    <label>Lieferdatum (leer = Rechnungsdatum)
-      <input type="date" name="delivery_date" value="{{ header.delivery_date }}">
-      {% if errors.get("delivery_date") %}<span class="error" role="alert">{{ errors["delivery_date"] }}</span>{% endif %}
-    </label>
-    <label>Zahlungsziel (Tage)
-      <input type="text" name="payment_days" inputmode="numeric" value="{{ header.payment_days }}">
-      {% if errors.get("payment_days") %}<span class="error" role="alert">{{ errors["payment_days"] }}</span>{% endif %}
-    </label>
-    <label>Versandart
-      <select name="shipping_method_id">
-        <option value="">Kein Versand</option>
-        {% for s in shipping_methods %}
-        <option value="{{ s.id }}" {% if header.shipping_method_id == s.id|string %}selected{% endif %}>{{ s.name }} ({{ format_eur(s.price) }})</option>
-        {% endfor %}
-      </select>
-      {% if errors.get("shipping_method_id") %}<span class="error" role="alert">{{ errors["shipping_method_id"] }}</span>{% endif %}
-    </label>
-    <label>Versandkosten (€)
-      <input type="text" name="shipping_amount" inputmode="decimal" value="{{ header.shipping_amount }}">
-      {% if errors.get("shipping_amount") %}<span class="error" role="alert">{{ errors["shipping_amount"] }}</span>{% endif %}
-    </label>
-    <button type="submit" class="primary">Kopfdaten speichern</button>
-  </form>
+  {% with oob=False %}{% include "partials/invoice_header.html" %}{% endwith %}
 </section>
 
 <h2>Positionen</h2>

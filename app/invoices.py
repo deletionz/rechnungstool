@@ -18,8 +18,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.clock import local_now
 from app.db import lock_for_write
-from app.filaments import NoFilamentPrice, article_calc
+from app.filaments import NoFilamentPrice, article_calc, load_catalog_for_lock
 from app.models import (
     Accessory,
     AppSettings,
@@ -32,6 +33,7 @@ from app.models import (
     allow_finalize,
 )
 from app.numbering import allocate_number
+from app.numbers import format_eur
 from app.pdf import InvoiceDocument, document_from_invoice, render_invoice_pdf, store_pdf
 from app.pricing import CalcParams, PriceResult, params_to_dict, profit_eur, result_to_dict
 from app.settings_service import default_shipping, get_settings
@@ -66,6 +68,20 @@ class InvoiceError(ValueError):
 class AlreadyFinalized(InvoiceError):
     def __init__(self) -> None:
         super().__init__("Rechnung ist bereits finalisiert")
+
+
+class PriceChanged(InvoiceError):
+    """The total computed at finalizing differs from the one the user confirmed."""
+
+    def __init__(self, confirmed: Decimal, current: Decimal) -> None:
+        super().__init__(
+            f"Preis hat sich geändert: {format_eur(confirmed)} → {format_eur(current)}. "
+            "Bitte erneut prüfen."
+        )
+        self.confirmed, self.current = confirmed, current
+
+
+MSG_NO_IBAN = "Bitte zuerst die Bankverbindung (IBAN) in den Einstellungen hinterlegen."
 
 
 class DraftLine(NamedTuple):
@@ -284,7 +300,10 @@ def _price_line(db: Session, line: InvoiceLine, client: "BambuddyClient | None")
         unit_price = line.manual_price
         if unit_price is None:
             problem = "Bitte einen Preis angeben"
-    total = None if unit_price is None else _cent(unit_price * line.quantity)
+    # Unit price in whole cents first (old data may hold more places): the invoice shows the
+    # unit price, so the line total must be exactly unit price × quantity.
+    unit_price = None if unit_price is None else _cent(unit_price)
+    total = None if unit_price is None else unit_price * line.quantity
     return DraftLine(line, unit_price, total, profit, problem, calc)
 
 
@@ -378,6 +397,7 @@ def finalize_invoice(
     data_dir: Path,
     render: Renderer = render_invoice_pdf,
     now: datetime | None = None,
+    expected_total: Decimal | None = None,
 ) -> Invoice:
     """Turn a draft into a numbered, immutable invoice with PDF, in one transaction.
 
@@ -389,9 +409,15 @@ def finalize_invoice(
     never over existing ones: a number already taken in the DB or on disk raises `InvoiceError`
     ("Datenbestand prüfen"). Pending changes of the session are flushed into (and
     committed or rolled back with) this transaction.
+
+    The Bambuddy catalog is loaded before the lock; under the lock prices come only from that
+    answer (or the stored fallback prices), never from the network. `expected_total` is the
+    total the user confirmed: if the price computed under the lock differs, `PriceChanged` is
+    raised and nothing is finalized (no number used).
     """
     data_dir = Path(data_dir)
-    now = now or datetime.now()
+    now = now or local_now()
+    catalog = load_catalog_for_lock(client)  # network (if any) before the write lock
     get_settings(db)  # make sure the settings row exists (would commit on its own otherwise)
     written: list[Path] = []
     try:
@@ -406,7 +432,9 @@ def finalize_invoice(
         customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
         if customer is None:
             raise InvoiceError("Bitte zuerst einen Kunden auswählen.")
-        totals = draft_totals(db, invoice, client)
+        if not (get_settings(db).iban or "").strip():
+            raise InvoiceError(MSG_NO_IBAN)
+        totals = draft_totals(db, invoice, catalog)
         if not totals.lines:
             raise InvoiceError("Bitte mindestens eine Position anlegen.")
         if totals.has_problems:
@@ -414,6 +442,8 @@ def finalize_invoice(
                 f"Position {x.line.position}: {x.problem}" for x in totals.lines if x.problem
             )
             raise InvoiceError(f"Bitte zuerst alle Positionen mit einem Preis versehen ({details}).")
+        if expected_total is not None and totals.total != expected_total:
+            raise PriceChanged(expected_total, totals.total)
 
         invoice.invoice_date = today
         if invoice.delivery_date is None:
@@ -577,7 +607,7 @@ def cancel_invoice(
     values are frozen); it is accepted for symmetry with finalizing.
     """
     data_dir = Path(data_dir)
-    now = now or datetime.now()
+    now = now or local_now()
     get_settings(db)  # make sure the settings row exists (would commit on its own otherwise)
     written: list[Path] = []
     try:

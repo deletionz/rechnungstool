@@ -105,7 +105,11 @@
 <div class="notes">
   <p>Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.</p>
   {% if not is_storno %}
+  {% if c.iban %}
   <p>Bitte überweisen Sie den Betrag zahlbar bis {{ doc.due_date|date_de }} auf das unten genannte Konto.</p>
+  {% else %}
+  <p>Zahlbar bis {{ doc.due_date|date_de }}.</p>
+  {% endif %}
   {% endif %}
 </div>
 
@@ -125,7 +129,7 @@
       </td>
       <td>
         {% if c.bank_holder %}Kontoinhaber: {{ c.bank_holder }}<br>{% endif %}
-        IBAN: {{ c.iban }}<br>
+        {% if c.iban %}IBAN: {{ c.iban }}<br>{% endif %}
         {% if c.bic %}BIC: {{ c.bic }}<br>{% endif %}
         {% if c.bank_name %}{{ c.bank_name }}{% endif %}
       </td>

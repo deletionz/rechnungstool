@@ -14,6 +14,8 @@
      Danach lässt sie sich <strong>nicht mehr ändern</strong> – Fehler nur noch per Storno.</p>
   <form method="post" action="/rechnungen/{{ invoice.id }}/finalisieren">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {# the confirmed total: finalizing refuses if the price changed in the meantime #}
+    <input type="hidden" name="expected_total" value="{{ totals.total }}">
     <button type="submit" class="primary">Jetzt finalisieren</button>
     <a href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
   </form>

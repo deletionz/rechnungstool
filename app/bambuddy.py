@@ -78,6 +78,14 @@ _MEDIA_TOKENS: dict[tuple[str, str], tuple[float, str | None]] = {}
 # page asks for up to 24 images in separate requests and must not wait 24 times for a timeout.
 _THUMBNAIL_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
 THUMBNAIL_PAUSE_SECONDS = 30.0
+# Same for the filament catalog: every page that prices something asks for it, so a down
+# Bambuddy would otherwise cost one timeout per request (draft, list, each htmx update).
+_CATALOG_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
+CATALOG_PAUSE_SECONDS = 60.0
+
+
+def _monotonic() -> float:
+    return time.monotonic()
 
 
 def thumbnail_cache_dir(data_dir: Path) -> Path:
@@ -85,9 +93,10 @@ def thumbnail_cache_dir(data_dir: Path) -> Path:
 
 
 def reset_runtime_state() -> None:
-    """Forget media tokens and the thumbnail circuit breaker (settings change, tests)."""
+    """Forget media tokens and the circuit breakers (settings change, tests)."""
     _MEDIA_TOKENS.clear()
     _THUMBNAIL_DOWN.clear()
+    _CATALOG_DOWN.clear()
 
 
 def archive_minutes(item: ArchiveItem) -> int | None:
@@ -271,7 +280,21 @@ class BambuddyClient:
         return item
 
     def list_filaments(self) -> list[CatalogFilament]:
-        rows = self._json_list("/filament-catalog/")
+        """The filament catalog. After a transport/authentication failure the catalog is not
+        requested again for `CATALOG_PAUSE_SECONDS` (every page prices with it)."""
+        paused = _CATALOG_DOWN.get(self.base_url)
+        if paused is not None and _monotonic() < paused[0]:
+            error = BambuddyError(paused[1])
+            if self.last_error is None:
+                self.last_error = error  # pages show the hint as if they had asked
+            raise error
+        try:
+            rows = self._json_list("/filament-catalog/")
+        except BambuddyError as exc:
+            if self.last_error is not None:  # transport or authentication problem
+                _CATALOG_DOWN[self.base_url] = (_monotonic() + CATALOG_PAUSE_SECONDS, str(exc))
+            raise
+        _CATALOG_DOWN.pop(self.base_url, None)
         return [item for raw in rows if (item := _catalog_from_json(raw)) is not None]
 
     def test_connection(self) -> str:

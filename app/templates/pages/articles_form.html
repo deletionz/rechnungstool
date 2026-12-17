@@ -42,6 +42,7 @@
         </select>
         {% if errors.get("filament") %}<span class="error" role="alert">{{ errors["filament"] }}</span>{% endif %}
       </label>
+      {% if not filaments %}<p class="hint"><a href="/einstellungen#filamente">Filament unter Einstellungen → Filamente anlegen</a></p>{% endif %}
       {% if filament_note %}<p class="hint">{{ filament_note }}</p>{% endif %}
 
       <fieldset>

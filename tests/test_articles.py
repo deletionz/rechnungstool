@@ -98,7 +98,7 @@ def test_live_calc_without_filament_is_clear_error(auth_client):
         "kind": "print", "grams": "10", "print_minutes": "30", "labor_minutes": "0",
         "pieces_per_plate": "1", "filament": ""})
     assert r.status_code == 200
-    assert "Kein Filament/Preis hinterlegt" in r.text
+    assert "Noch kein Filament angelegt" in r.text  # validation names the way out
 
 
 def test_create_validation_errors_rerender_422(auth_client):
@@ -196,10 +196,11 @@ def test_bambuddy_fallback_survives_save(auth_client):
                        filament_name="PLA Rot", filament_price_per_kg=D("18")))
         db.commit()
     data = _form(0, 0, name="B2", filament="bambuddy:42", acc_id=[], acc_qty=[])
-    assert _create(auth_client, data).status_code == 303  # creates a second article
+    # a new article has no fallback price for an unreachable Bambuddy filament: refused
+    assert _create(auth_client, data).status_code == 422
     r = auth_client.post("/artikel/1", data=data, follow_redirects=False)
     assert r.status_code == 303
     with SessionLocal() as db:
         a = db.get(Article, 1)
         assert a.filament_price_per_kg == D("18") and a.filament_name == "PLA Rot"
-        assert db.get(Article, 2).filament_price_per_kg is None  # new article has no fallback
+        assert db.get(Article, 2) is None

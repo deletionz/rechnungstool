@@ -68,6 +68,29 @@ def parse_amount(
     return value
 
 
+CENT = Decimal("0.01")
+MSG_CENTS = "Bitte einen Betrag mit höchstens 2 Nachkommastellen angeben."
+
+
+def has_cents_only(value: Decimal) -> bool:
+    """True if `value` is a whole number of cents (`2,50` and `2,500` yes, `2,005` no)."""
+    return value == value.quantize(CENT)
+
+
+def parse_money(
+    raw: str, errors: dict, key: str, msg: str, *, empty=None, upper: Decimal = MAX_DECIMAL
+):
+    """Like `parse_amount`, for euro amounts that end up on an invoice: at most two decimal
+    places (otherwise `errors[key] = MSG_CENTS`); the result is quantized to cents."""
+    value = parse_amount(raw, errors, key, msg, empty=empty, upper=upper)
+    if value is None or key in errors:
+        return value
+    if not has_cents_only(value):
+        errors[key] = MSG_CENTS
+        return None
+    return value.quantize(CENT)
+
+
 UNITS = ("Stück", "Stunde", "pauschal")
 
 

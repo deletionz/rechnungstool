@@ -23,6 +23,7 @@ from app.numbers import (
     format_eur,
     parse_amount,
     parse_int,
+    parse_money,
     percent,
     plain,
 )
@@ -33,6 +34,7 @@ router = APIRouter()
 
 _int = parse_int
 _dec = parse_amount
+MSG_NO_FILAMENT = "Noch kein Filament angelegt – bitte zuerst unter Einstellungen → Filamente eines anlegen."
 OVERRIDES = (("wear", "Verschleiß"), ("profit", "Gewinn"), ("discount", "Rabatt"))
 STR_FIELDS = (
     "kind", "name", "unit", "fixed_price", "grams", "print_minutes", "labor_minutes",
@@ -75,7 +77,7 @@ def _parse(
         errors["unit"] = "Bitte eine Einheit auswählen."
     parsed: dict = {"kind": kind, "name": raw["name"], "unit": raw["unit"]}
     if kind == "fixed":
-        price = _dec(raw["fixed_price"], errors, "fixed_price", "Bitte einen gültigen Preis (0 oder mehr) angeben.")
+        price = parse_money(raw["fixed_price"], errors, "fixed_price", "Bitte einen gültigen Preis (0 oder mehr) angeben.")
         if price is None and "fixed_price" not in errors:
             errors["fixed_price"] = "Bitte einen Preis angeben."
         parsed["fixed_price"] = price
@@ -101,7 +103,7 @@ def _parse(
             errors[key] = "Der Rabatt muss unter 100 % liegen."
         parsed[key] = None if pct is None else pct / 100
     parsed["consumables"] = _dec(raw["consumables"], errors, "consumables", msg)
-    parsed["manual_price"] = _dec(raw["manual_price"], errors, "manual_price", msg)
+    parsed["manual_price"] = parse_money(raw["manual_price"], errors, "manual_price", msg)
     parsed["rounding_enabled"] = raw["rounding_enabled"]
 
     # Filament: "local:<id>" / "bambuddy:<ref>"; empty = default local filament. An unchanged
@@ -138,6 +140,11 @@ def _parse(
             source, ref, fname, price = "local", str(fil.id), fil.name, fil.price_per_kg
     else:
         errors["filament"] = "Bitte ein Filament aus der Liste wählen."
+    if price is None and "filament" not in errors:  # a print article cannot be priced without
+        if not sel and default_local_filament(db) is None:
+            errors["filament"] = MSG_NO_FILAMENT
+        else:
+            errors["filament"] = "Bitte ein Filament aus der Liste wählen."
     if "filament" in errors:
         source = ref = fname = price = None
     parsed.update(

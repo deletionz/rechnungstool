@@ -1,10 +1,9 @@
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Annotated
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi import Path as PathParam
@@ -21,6 +20,7 @@ from app.bambuddy import (
     bambuddy_note,
     get_bambuddy_client,
 )
+from app.clock import local_now
 from app.db import get_db
 from app.filaments import commit_fallbacks
 from app.invoices import (
@@ -51,6 +51,7 @@ from app.numbers import (
     format_eur,
     parse_amount,
     parse_int,
+    parse_money,
     percent,
     plain,
 )
@@ -64,7 +65,6 @@ Id = Annotated[int, PathParam(ge=1, le=2_147_483_647)]
 MSG_DB_BUSY = ("Die Datenbank ist gerade beschäftigt – bitte Seite neu laden und prüfen, "
                "ob die Rechnung bereits finalisiert wurde.")  # fmt: skip
 STATUS_LABELS = {"open": "offen", "paid": "bezahlt", "cancelled": "storniert", "closed": "abgeschlossen"}
-_CENT = Decimal("0.01")
 MAX_PAYMENT_DAYS = 3650
 MSG_AMOUNT = "Bitte einen Betrag (0 oder mehr) angeben."
 MSG_PERCENT = "Bitte Prozent (0 oder mehr) angeben."
@@ -82,10 +82,6 @@ def _get_draft(db: Session, invoice_id: int) -> Invoice:
     if invoice.status != "draft":
         raise HTTPException(status_code=409, detail="Nur Entwürfe können bearbeitet werden")
     return invoice
-
-
-def _cent(value: Decimal | None) -> Decimal | None:
-    return None if value is None else value.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def _parse_date(raw: str) -> date | None:
@@ -173,11 +169,8 @@ def _page(
 
 
 def _now(request: Request) -> datetime:
-    """Now in the configured time zone (tz-aware); falls back to the system zone."""
-    try:
-        return datetime.now(ZoneInfo(request.app.state.config.tz))
-    except (ZoneInfoNotFoundError, ValueError):
-        return datetime.now().astimezone()
+    """Now as naive wall time of the configured zone (see `app.clock`)."""
+    return local_now(request.app.state.config.tz)
 
 
 def _is_busy(exc: OperationalError) -> bool:
@@ -263,8 +256,10 @@ def invoice_list(
 
 
 @router.post("/rechnungen/neu")
-def invoice_new(user: User = Depends(require_user), db: Session = Depends(get_db)) -> Response:
-    invoice = create_draft(db, datetime.now())
+def invoice_new(
+    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)
+) -> Response:
+    invoice = create_draft(db, _now(request))
     return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
 
 
@@ -377,7 +372,7 @@ def invoice_cancel(
     try:
         storno = cancel_invoice(
             db, invoice_id, now.date(), client, data_dir=config.data_dir, render=render_pdf,
-            now=now.replace(tzinfo=None),
+            now=now,
         )  # fmt: skip
     except InvoiceError as exc:  # already cancelled, a cancellation, a draft, number/file conflict
         invoice = _get_invoice(db, invoice_id)
@@ -410,7 +405,7 @@ def invoice_copy(
 ) -> Response:  # fmt: skip
     _get_invoice(db, invoice_id)
     try:
-        draft = copy_as_draft(db, invoice_id, _now(request).replace(tzinfo=None))
+        draft = copy_as_draft(db, invoice_id, _now(request))
     except InvoiceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return RedirectResponse(f"/rechnungen/{draft.id}", status_code=303)
@@ -444,11 +439,24 @@ def invoice_finalize_confirm(
 
 @router.post("/rechnungen/{invoice_id}/finalisieren")
 def invoice_finalize(
-    invoice_id: Id, request: Request, user: User = Depends(require_user),
-    db: Session = Depends(get_db),
+    invoice_id: Id, request: Request, expected_total: str = Form(""),
+    user: User = Depends(require_user), db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
+    """`expected_total` is the total shown on the confirm page (canonical Decimal text); if the
+    price changed meanwhile the confirm page comes back with the new total."""
     invoice = _get_invoice(db, invoice_id)
+    expected = None
+    if expected_total.strip():
+        try:
+            expected = Decimal(expected_total.strip())
+            if not expected.is_finite():
+                raise InvalidOperation
+        except InvalidOperation:
+            if invoice.status != "draft":
+                return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
+            return _confirm_page(request, user, db, invoice, client, status_code=422,
+                                 error="Bitte die Summe erneut prüfen und dann finalisieren.")  # fmt: skip
     if client is not None and invoice.status == "draft":
         # Load the filament catalog now, before finalizing takes SQLite's write lock: the
         # prices below then come from the same (cached) answer, or from the fallback if it fails.
@@ -460,7 +468,7 @@ def invoice_finalize(
     try:
         finalize_invoice(
             db, invoice_id, now.date(), client, data_dir=config.data_dir, render=render_pdf,
-            now=now.replace(tzinfo=None),
+            now=now, expected_total=expected,
         )  # fmt: skip
     except AlreadyFinalized:  # double tap / second tab: show the result of the first one
         return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
@@ -541,15 +549,36 @@ def invoice_header(
         method = db.get(ShippingMethod, mid) if mid else None
         if method is None:
             errors["shipping_method_id"] = "Bitte eine Versandart aus der Liste wählen."
-    amount = _cent(parse_amount(header["shipping_amount"], errors, "shipping_amount", MSG_AMOUNT))
+    amount = parse_money(header["shipping_amount"], errors, "shipping_amount", MSG_AMOUNT)
+    htmx = bool(request.headers.get("HX-Request"))
     if errors:
+        if htmx:
+            return _header_partial(request, user, db, invoice, client, errors, header, 422)
         return _page(request, user, db, invoice, client, errors=errors, header=header, status_code=422)
 
     invoice.customer_id = customer.id if customer else None
     invoice.delivery_date = delivery
     invoice.payment_days = days
     set_shipping(db, invoice, method, amount)  # commits
+    if htmx:  # auto-save: fresh values (e.g. the new method's shipping amount) and totals
+        return _header_partial(request, user, db, invoice, client, {}, _header_values(invoice), 200)
     return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
+
+
+def _header_partial(
+    request: Request, user: User, db: Session, invoice: Invoice, client: BambuddyClient | None,
+    errors: dict, header: dict, status_code: int,
+) -> Response:  # fmt: skip
+    """The header form (swapped by htmx) plus the totals out of band."""
+    totals = draft_totals(db, invoice, client)
+    commit_fallbacks(db)
+    return render(
+        request, "partials/invoice_header.html", status_code, user=user, invoice=invoice,
+        totals=totals, errors=errors, header=header, header_saved=not errors, oob=True,
+        customers=db.scalars(select(Customer).order_by(func.lower(Customer.name))).all(),
+        shipping_methods=db.scalars(select(ShippingMethod).order_by(ShippingMethod.id)).all(),
+        format_eur=format_eur,
+    )  # fmt: skip
 
 
 @router.post("/rechnungen/{invoice_id}/positionen/artikel")
@@ -594,7 +623,7 @@ def line_add_free(
     qty = parse_int(quantity)
     if qty is None or qty < 1:
         errors["quantity"] = "Bitte eine ganze Menge ab 1 angeben."
-    price = _cent(parse_amount(unit_price, errors, "unit_price", MSG_AMOUNT))
+    price = parse_money(unit_price, errors, "unit_price", MSG_AMOUNT)
     if price is None and "unit_price" not in errors:
         errors["unit_price"] = "Bitte einen Preis angeben."
     if errors:
@@ -621,7 +650,7 @@ def _parse_line(line: InvoiceLine, form: dict[str, str]) -> tuple[dict, dict[str
         if form["unit"] not in UNITS:
             errors["unit"] = "Bitte eine Einheit auswählen."
         values["unit"] = form["unit"]
-    price = _cent(parse_amount(form["manual_price"], errors, "manual_price", MSG_AMOUNT))
+    price = parse_money(form["manual_price"], errors, "manual_price", MSG_AMOUNT)
     if line.kind == "free" and price is None and "manual_price" not in errors:
         errors["manual_price"] = "Bitte einen Preis angeben."
     values["manual_price"] = price

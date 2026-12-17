@@ -32,11 +32,18 @@
         </select>
         {% if errors.get("filament") %}<span class="error" role="alert">{{ errors["filament"] }}</span>{% endif %}
       </label>
+      {% if not filaments %}<p class="hint"><a href="/einstellungen#filamente">Filament unter Einstellungen → Filamente anlegen</a></p>{% endif %}
       {% if filament_note %}<p class="hint">{{ filament_note }}</p>{% endif %}
       <label><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
       <h3>Kalkulation</h3>
       {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}
     </div>
+    {% if invoice %}
+    <label>Menge auf der Rechnung
+      <input type="text" name="quantity" inputmode="numeric" value="{{ quantity }}">
+      {% if errors.get("quantity") %}<span class="error" role="alert">{{ errors["quantity"] }}</span>{% endif %}
+    </label>
+    {% endif %}
     <p class="hint">Verschleiß, Rabatt, Zubehör und weitere Einstellungen lassen sich später am Artikel ändern.</p>
     <button type="submit" class="primary">{{ "Produkt anlegen und zur Rechnung hinzufügen" if invoice else "Produkt anlegen" }}</button>
   </form>
@@ -55,6 +62,11 @@
         {% for a in articles %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
       </select>
     </label>
+    {% if invoice %}
+    <label>Menge auf der Rechnung
+      <input type="text" name="quantity" inputmode="numeric" value="{{ quantity }}">
+    </label>
+    {% endif %}
     <button type="submit">Zuordnen{% if invoice %} und zur Rechnung hinzufügen{% endif %}</button>
   </form>
   {% else %}

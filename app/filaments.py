@@ -23,7 +23,8 @@ log = logging.getLogger(__name__)
 CATALOG_TTL_SECONDS = 300.0
 BAMBUDDY_DOWN_HINT = "Bambuddy nicht erreichbar – lokale Filamentliste wird verwendet"
 
-# Filament catalog per Bambuddy URL: (time loaded, entries). Errors are never cached.
+# Filament catalog per Bambuddy URL: (time loaded, entries). Failures are remembered by the
+# client module instead (`app.bambuddy`, a short pause), so a down Bambuddy costs one timeout.
 _CATALOG_CACHE: dict[str, tuple[float, list[CatalogFilament]]] = {}
 
 
@@ -35,14 +36,48 @@ def clear_catalog_cache() -> None:
     _CATALOG_CACHE.clear()
 
 
-def _catalog(client: "BambuddyClient") -> list[CatalogFilament]:
+class LoadedCatalog:
+    """Stands in for the Bambuddy client while SQLite's write lock is held.
+
+    Answers only with the catalog that was loaded before (and still fresh then); without one
+    it raises BambuddyError, so the stored fallback prices apply. It never uses the network.
+    """
+
+    def __init__(self, base_url: str, items: list[CatalogFilament] | None) -> None:
+        self.base_url = base_url
+        self.items = items
+        self.last_error: BambuddyError | None = None
+
+    def list_filaments(self) -> list[CatalogFilament]:
+        if self.items is None:
+            raise BambuddyError("Bambuddy-Filamentkatalog nicht geladen.")
+        return self.items
+
+
+def _catalog(client: "BambuddyClient | LoadedCatalog") -> list[CatalogFilament]:
     """The Bambuddy filament catalog, cached for five minutes; raises BambuddyError."""
+    if isinstance(client, LoadedCatalog):
+        return client.list_filaments()
     hit = _CATALOG_CACHE.get(client.base_url)
     if hit is not None and _now() - hit[0] < CATALOG_TTL_SECONDS:
         return hit[1]
     items = client.list_filaments()
     _CATALOG_CACHE[client.base_url] = (_now(), items)
     return items
+
+
+def load_catalog_for_lock(client: "BambuddyClient | None") -> LoadedCatalog | None:
+    """Load (or reuse) the catalog now, before a write lock; see `LoadedCatalog`."""
+    if client is None:
+        return None
+    try:
+        items: list[CatalogFilament] | None = _catalog(client)
+    except BambuddyError:  # already logged by the client; fallback prices apply
+        items = None
+    except Exception:  # unexpected: finalizing goes on with the fallback prices, with a trace
+        log.exception("Bambuddy-Filamentkatalog: unerwarteter Fehler, Rückfallpreis gilt")
+        items = None
+    return LoadedCatalog(client.base_url, items)
 
 
 class NoFilamentPrice(ValueError):

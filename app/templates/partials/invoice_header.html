@@ -1,0 +1,43 @@
+{# Header of a draft. Saved automatically on every change (htmx swaps this form and the totals);
+   the button stays as fallback without JavaScript. Adding a line reloads the page, so unsaved
+   header input would otherwise be lost. #}
+<form id="invoice-header" method="post" action="/rechnungen/{{ invoice.id }}/kopf"
+      hx-post="/rechnungen/{{ invoice.id }}/kopf" hx-trigger="change"
+      hx-target="this" hx-swap="outerHTML">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Kunde
+    <select name="customer_id" id="header-customer_id">
+      <option value="">– bitte wählen –</option>
+      {% for c in customers %}
+      <option value="{{ c.id }}" {% if header.customer_id == c.id|string %}selected{% endif %}>{{ c.name }}{% if c.company %} ({{ c.company }}){% endif %}</option>
+      {% endfor %}
+    </select>
+    {% if errors.get("customer_id") %}<span class="error" role="alert">{{ errors["customer_id"] }}</span>{% endif %}
+  </label>
+  <label>Lieferdatum (leer = Rechnungsdatum)
+    <input type="date" name="delivery_date" id="header-delivery_date" value="{{ header.delivery_date }}">
+    {% if errors.get("delivery_date") %}<span class="error" role="alert">{{ errors["delivery_date"] }}</span>{% endif %}
+  </label>
+  <label>Zahlungsziel (Tage)
+    <input type="text" name="payment_days" id="header-payment_days" inputmode="numeric" value="{{ header.payment_days }}">
+    {% if errors.get("payment_days") %}<span class="error" role="alert">{{ errors["payment_days"] }}</span>{% endif %}
+  </label>
+  <label>Versandart
+    <select name="shipping_method_id" id="header-shipping_method_id">
+      <option value="">Kein Versand</option>
+      {% for s in shipping_methods %}
+      <option value="{{ s.id }}" {% if header.shipping_method_id == s.id|string %}selected{% endif %}>{{ s.name }} ({{ format_eur(s.price) }})</option>
+      {% endfor %}
+    </select>
+    {% if errors.get("shipping_method_id") %}<span class="error" role="alert">{{ errors["shipping_method_id"] }}</span>{% endif %}
+  </label>
+  <label>Versandkosten (€)
+    <input type="text" name="shipping_amount" id="header-shipping_amount" inputmode="decimal" value="{{ header.shipping_amount }}">
+    {% if errors.get("shipping_amount") %}<span class="error" role="alert">{{ errors["shipping_amount"] }}</span>{% endif %}
+  </label>
+  <button type="submit" class="primary">Kopfdaten speichern</button>
+  {% if header_saved %}<span class="hint" role="status">Gespeichert.</span>{% endif %}
+  {% set header_errors = ["customer_id", "delivery_date", "payment_days", "shipping_method_id", "shipping_amount"]|select("in", errors)|list %}
+  {% if header_errors %}<span class="error" role="alert">Nicht gespeichert – bitte die markierten Felder prüfen.</span>{% endif %}
+</form>
+{% if oob %}{% include "partials/invoice_totals.html" %}{% endif %}

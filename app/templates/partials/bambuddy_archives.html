@@ -18,6 +18,7 @@
   {% if invoice %}
   <form method="post" action="/rechnungen/{{ invoice.id }}/bambuddy/{{ t.id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Menge <input type="text" name="quantity" inputmode="numeric" value="1" size="3"></label>
     <button type="submit" class="primary">Zur Rechnung hinzufügen</button>
   </form>
   {% else %}

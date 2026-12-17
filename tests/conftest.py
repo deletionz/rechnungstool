@@ -82,7 +82,7 @@ def file_db(tmp_path):
     run_migrations(db_path)
     engine = init_engine(db_path)
     with SessionLocal() as s:
-        s.add(AppSettings(id=1))
+        s.add(AppSettings(id=1, iban="DE00 0000 0000 0000 0000 00"))  # finalizing needs an IBAN
         s.commit()
     yield db_path
     engine.dispose()

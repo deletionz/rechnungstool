@@ -58,6 +58,7 @@ PLACEHOLDER_HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 MSG_HASH_TAKEN = "Dieses Archiv gehört schon zum Produkt „{name}“."
+MSG_QUANTITY = "Bitte eine ganze Menge ab 1 angeben."
 
 
 # ---- helpers ------------------------------------------------------------------------------
@@ -70,6 +71,12 @@ def _duration(minutes: int | None) -> str:
     if not hours:
         return f"{rest} min"
     return f"{hours} h {rest} min" if rest else f"{hours} h"
+
+
+def _quantity(raw: str | None) -> int | None:
+    """Quantity of the invoice line (whole number from 1), else None."""
+    qty = parse_int(raw)
+    return qty if qty is not None and qty >= 1 else None
 
 
 def _optional_invoice(db: Session, raw: str | None) -> Invoice | None:
@@ -264,9 +271,8 @@ def add_archive_to_invoice(
     if article is not None and article.kind == "print":
         add_line_from_article(db, invoice, article, qty)
         return _after_import(invoice, article, archive)
-    return RedirectResponse(
-        f"/bambuddy/import/{archive_id}?{urlencode({'rechnung': invoice.id})}", status_code=303
-    )
+    query = {"rechnung": invoice.id, **({"menge": qty} if qty != 1 else {})}
+    return RedirectResponse(f"/bambuddy/import/{archive_id}?{urlencode(query)}", status_code=303)
 
 
 def _raw_from_archive(db: Session, client: BambuddyClient | None, archive: ArchiveItem) -> dict:
@@ -294,6 +300,7 @@ def _import_page(
     *,
     errors: dict | None = None,
     assign_error: str | None = None,
+    quantity: str = "1",
     status_code: int = 200,
 ) -> Response:
     filaments, note = list_filaments(db, client)
@@ -306,7 +313,7 @@ def _import_page(
         values={k: v for k, v in raw.items() if isinstance(v, str)}, errors=errors or {},
         filaments=filaments, filament_note=note, selected_filament=raw["filament"],
         rounding_enabled=raw.get("rounding_enabled", True), articles=articles,
-        assign_error=assign_error, units=UNITS,
+        assign_error=assign_error, units=UNITS, quantity=quantity,
         calc={"info": "Stück pro Platte eintragen, dann erscheint die Kalkulation."},
         format_eur=format_eur, format_decimal=format_decimal,
     )  # fmt: skip
@@ -336,7 +343,9 @@ def import_page(
     if problem is not None:
         return problem
     raw = _raw_from_archive(db, client, archive)
-    return _import_page(request, user, db, client, archive, invoice, raw)
+    quantity = request.query_params.get("menge", "1")
+    quantity = quantity if _quantity(quantity) is not None else "1"
+    return _import_page(request, user, db, client, archive, invoice, raw, quantity=quantity)
 
 
 @router.post("/bambuddy/import/{archive_id}/neu")
@@ -345,6 +354,7 @@ def import_new(
     request: Request,
     raw: dict = Depends(article_form),
     rechnung: str = Form(""),
+    quantity: str = Form("1"),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
@@ -359,9 +369,13 @@ def import_new(
     taken = _with_hash(db, archive.content_hash) if archive.content_hash else None
     if taken is not None:
         errors["_hash"] = MSG_HASH_TAKEN.format(name=taken.name)
+    qty = _quantity(quantity)
+    if qty is None:
+        errors["quantity"] = MSG_QUANTITY
     if errors:
         return _import_page(
-            request, user, db, client, archive, invoice, raw, errors=errors, status_code=422
+            request, user, db, client, archive, invoice, raw, errors=errors, quantity=quantity,
+            status_code=422,
         )  # fmt: skip
     article = Article()
     _apply(article, parsed)
@@ -371,7 +385,7 @@ def import_new(
     _save_bom(db, article, parsed)
     db.commit()
     if invoice is not None:
-        add_line_from_article(db, invoice, article, 1)
+        add_line_from_article(db, invoice, article, qty)
         return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
     return RedirectResponse("/artikel", status_code=303)
 
@@ -382,6 +396,7 @@ def import_assign(
     request: Request,
     article_id: str = Form(""),
     rechnung: str = Form(""),
+    quantity: str = Form("1"),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
@@ -400,15 +415,18 @@ def import_assign(
         error = "Bitte ein Druckprodukt aus der Liste wählen."
     elif (other := _with_hash(db, archive.content_hash, other_than=article.id)) is not None:
         error = MSG_HASH_TAKEN.format(name=other.name)
+    qty = _quantity(quantity)
+    if error is None and qty is None:
+        error = MSG_QUANTITY
     if error is not None:
         return _import_page(
             request, user, db, client, archive, invoice, _raw_from_archive(db, client, archive),
-            assign_error=error, status_code=422,
+            assign_error=error, quantity=quantity, status_code=422,
         )  # fmt: skip
     article.content_hash = archive.content_hash
     db.commit()
     if invoice is not None:
-        add_line_from_article(db, invoice, article, 1)
+        add_line_from_article(db, invoice, article, qty)
     return _after_import(invoice, article, archive)
 
 

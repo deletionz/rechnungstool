@@ -21,7 +21,7 @@ from app.backup import list_backups
 from app.db import get_db
 from app.filaments import clear_catalog_cache
 from app.models import LocalFilament, ShippingMethod, User
-from app.numbers import parse_decimal
+from app.numbers import CENT, MSG_CENTS, has_cents_only, parse_decimal
 from app.pricing import RoundingMode
 from app.settings_service import get_settings, mask_iban
 from app.templating import render
@@ -338,7 +338,10 @@ def update_calc(
 # ---- list sections (local filaments, shipping methods) ----------------------------------
 
 
-def _parse_item(name: str, price_raw: str) -> tuple[str, Decimal | None, str | None]:
+def _parse_item(
+    name: str, price_raw: str, *, cents: bool = False
+) -> tuple[str, Decimal | None, str | None]:
+    """Name and price of a list item; cents = euro amount for invoices (at most 2 places)."""
     name = name.strip()
     if not name:
         return name, None, "Bitte einen Namen angeben."
@@ -348,6 +351,10 @@ def _parse_item(name: str, price_raw: str) -> tuple[str, Decimal | None, str | N
         return name, None, INVALID_NUMBER
     if price < 0:
         return name, None, INVALID_NUMBER
+    if cents:
+        if not has_cents_only(price):
+            return name, None, MSG_CENTS
+        price = price.quantize(CENT)
     return name, price, None
 
 
@@ -364,7 +371,7 @@ def _get_item(db: Session, model, item_id: int):
 
 
 def _add_item(request, db, user, model, section, name, price_raw, is_default, price_attr, keys):
-    name, price, error = _parse_item(name, price_raw)
+    name, price, error = _parse_item(name, price_raw, cents=model is ShippingMethod)
     if error:
         values = {keys[0]: name, keys[1]: price_raw}
         return _page(request, db, user, 422, values, {f"_{section}": error})
@@ -379,7 +386,7 @@ def _add_item(request, db, user, model, section, name, price_raw, is_default, pr
 
 def _edit_item(request, db, user, model, section, item_id, name, price_raw, is_default, price_attr):
     item = _get_item(db, model, item_id)
-    name, price, error = _parse_item(name, price_raw)
+    name, price, error = _parse_item(name, price_raw, cents=model is ShippingMethod)
     if error:
         return _page(request, db, user, 422, errors={f"_{section}": error})
     item.name = name
