@@ -104,3 +104,7 @@ button.primary {
 
 .error { display: block; color: var(--danger); font-weight: 500; margin-top: .25rem; }
 .hint { color: var(--muted); font-size: .9rem; margin: .5rem 0 0; }
+
+.item-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .75rem; }
+.item-row input[type=text] { flex: 1 1 8rem; min-width: 0; }
+.inline { display: inline-flex; gap: .25rem; align-items: center; }

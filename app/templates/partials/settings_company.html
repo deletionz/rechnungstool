@@ -1,0 +1,31 @@
+{% from "partials/settings_fields.html" import field, saved_note with context %}
+<section class="card" id="firma">
+  <h2>Firma</h2>
+  {{ saved_note("firma") }}
+  <form method="post" action="/einstellungen/firma">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ field("company_name", "Firmenname", required=true) }}
+    {{ field("owner_name", "Inhaber", required=true) }}
+    {{ field("street", "Straße und Hausnummer", required=true) }}
+    {{ field("zip_code", "PLZ", required=true) }}
+    {{ field("city", "Ort", required=true) }}
+    {{ field("tax_number", "Steuernummer") }}
+    {{ field("vat_id", "USt-IdNr.") }}
+    <p class="hint">Steuernummer oder USt-IdNr. ist Pflicht.</p>
+    {{ field("email", "E-Mail", "email") }}
+    {{ field("phone", "Telefon", "tel") }}
+    <button type="submit" class="primary">Firma speichern</button>
+  </form>
+
+  <h3>Logo</h3>
+  {{ saved_note("logo") }}
+  {% if has_logo %}<p><img src="/settings/logo?v={{ logo_version }}" alt="Aktuelles Logo" style="max-height:5rem;max-width:100%"></p>{% endif %}
+  <form method="post" action="/einstellungen/logo" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Logo hochladen (PNG, JPEG oder SVG, höchstens 2 MB)
+      <input type="file" name="logo" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" required>
+    </label>
+    {% if errors.get("_logo") %}<p class="error" role="alert">{{ errors["_logo"] }}</p>{% endif %}
+    <button type="submit">Logo speichern</button>
+  </form>
+</section>

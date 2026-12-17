@@ -1,0 +1,42 @@
+{% from "partials/settings_fields.html" import section_error, saved_note with context %}
+{% macro item_rows(items, base, price_name, price_attr) %}
+{% for item in items %}
+<form method="post" action="{{ base }}/{{ item.id }}" class="item-row">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="text" name="name" value="{{ item.name }}" aria-label="Name" required>
+  <input type="text" name="{{ price_name }}" value="{{ (item[price_attr]|string).replace('.', ',') }}" inputmode="decimal" aria-label="Preis (€)" required>
+  <label class="inline"><input type="checkbox" name="is_default" {% if item.is_default %}checked{% endif %}> Standard</label>
+  <button type="submit">Speichern</button>
+  <button type="submit" formaction="{{ base }}/{{ item.id }}/loeschen">Löschen</button>
+</form>
+{% endfor %}
+{% endmacro %}
+
+<section class="card" id="filamente">
+  <h2>Filamente (lokal)</h2>
+  <p class="hint">Preis je kg. Werden genutzt, wenn Bambuddy nicht verbunden ist.</p>
+  {{ saved_note("filamente") }}
+  {{ section_error("_filamente") }}
+  {{ item_rows(filaments, "/einstellungen/filamente", "price_per_kg", "price_per_kg") }}
+  <form method="post" action="/einstellungen/filamente" class="item-row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="text" name="name" value="{{ values.get('fil_name', '') }}" placeholder="Name, z. B. PLA schwarz" aria-label="Name" required>
+    <input type="text" name="price_per_kg" value="{{ values.get('fil_price', '') }}" placeholder="€ je kg" inputmode="decimal" aria-label="Preis je kg (€)" required>
+    <label class="inline"><input type="checkbox" name="is_default"> Standard</label>
+    <button type="submit" class="primary">Hinzufügen</button>
+  </form>
+</section>
+
+<section class="card" id="versand">
+  <h2>Versandarten</h2>
+  {{ saved_note("versand") }}
+  {{ section_error("_versand") }}
+  {{ item_rows(shipping_methods, "/einstellungen/versand", "price", "price") }}
+  <form method="post" action="/einstellungen/versand" class="item-row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="text" name="name" value="{{ values.get('ship_name', '') }}" placeholder="Name, z. B. Päckchen" aria-label="Name" required>
+    <input type="text" name="price" value="{{ values.get('ship_price', '') }}" placeholder="Preis in €" inputmode="decimal" aria-label="Preis (€)" required>
+    <label class="inline"><input type="checkbox" name="is_default"> Standard</label>
+    <button type="submit" class="primary">Hinzufügen</button>
+  </form>
+</section>

@@ -1,0 +1,14 @@
+{% from "partials/settings_fields.html" import field, saved_note with context %}
+<section class="card" id="bank">
+  <h2>Bankverbindung</h2>
+  {{ saved_note("bank") }}
+  {% if iban_masked %}<p class="hint">Gespeicherte IBAN: {{ iban_masked }}</p>{% endif %}
+  <form method="post" action="/einstellungen/bank">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ field("bank_holder", "Kontoinhaber") }}
+    {{ field("iban", "IBAN") }}
+    {{ field("bic", "BIC") }}
+    {{ field("bank_name", "Bank") }}
+    <button type="submit" class="primary">Bankverbindung speichern</button>
+  </form>
+</section>

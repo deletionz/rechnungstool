@@ -1,0 +1,28 @@
+{% from "partials/settings_fields.html" import field, saved_note with context %}
+<section class="card" id="kalkulation">
+  <h2>Kalkulation</h2>
+  {{ saved_note("kalkulation") }}
+  <form method="post" action="/einstellungen/kalkulation">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ field("machine_cost", "Druckerpreis", inputmode="decimal", required=true, suffix="€") }}
+    {{ field("depreciation_years", "Abschreibung", inputmode="decimal", required=true, suffix="Jahre") }}
+    {{ field("hours_per_year", "Betriebsstunden pro Jahr", inputmode="decimal", required=true, suffix="h") }}
+    {{ field("watts", "Leistung des Druckers", inputmode="decimal", required=true, suffix="Watt") }}
+    {{ field("kwh_price", "Strompreis", inputmode="decimal", required=true, suffix="€ je kWh") }}
+    {{ field("hourly_rate", "Stundensatz", inputmode="decimal", required=true, suffix="€") }}
+    {{ field("consumables", "Verbrauchsmaterial je Druck", inputmode="decimal", required=true, suffix="€") }}
+    {{ field("wear", "Verschleiß und Ausschuss", inputmode="decimal", required=true, suffix="%") }}
+    {{ field("profit", "Gewinnaufschlag", inputmode="decimal", required=true, suffix="%") }}
+    {{ field("discount", "Standard-Rabatt", inputmode="decimal", required=true, suffix="%") }}
+    <label>Rundung des Verkaufspreises
+      <select name="rounding_mode">
+        {% for code, text in rounding_modes %}
+        <option value="{{ code }}" {% if values.get("rounding_mode") == code %}selected{% endif %}>{{ text }}</option>
+        {% endfor %}
+      </select>
+      {% if errors.get("rounding_mode") %}<span class="error" role="alert">{{ errors["rounding_mode"] }}</span>{% endif %}
+    </label>
+    {{ field("payment_days", "Zahlungsziel", inputmode="numeric", required=true, suffix="Tage") }}
+    <button type="submit" class="primary">Kalkulation speichern</button>
+  </form>
+</section>

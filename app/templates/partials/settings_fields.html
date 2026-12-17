@@ -1,0 +1,17 @@
+{% macro field(name, label, type="text", inputmode=none, required=false, suffix="") %}
+<label>{{ label }}{% if suffix %} ({{ suffix }}){% endif %}
+  <input type="{{ type }}" name="{{ name }}" autocomplete="off"
+         {% if inputmode %}inputmode="{{ inputmode }}"{% endif %}
+         value="{{ values.get(name, '') }}"
+         {% if required %}required{% endif %}>
+  {% if errors.get(name) %}<span class="error" role="alert">{{ errors[name] }}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro section_error(key) %}
+{% if errors.get(key) %}<p class="error" role="alert">{{ errors[key] }}</p>{% endif %}
+{% endmacro %}
+
+{% macro saved_note(section) %}
+{% if saved == section %}<p class="hint" role="status">Gespeichert.</p>{% endif %}
+{% endmacro %}
