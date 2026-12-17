@@ -1,0 +1,52 @@
+{% set line = row.line %}
+{% set v = line_values(line) %}
+{% set pid = "l" ~ line.id %}
+<article class="card invoice-line" id="line-{{ line.id }}">
+  <h3>Position {{ line.position }}
+    <span class="hint">{{ {"print": "Druckprodukt", "fixed": "Festpreis", "free": "Freie Position"}[line.kind] }}</span></h3>
+  <form hx-post="/rechnungen/{{ invoice.id }}/positionen/{{ line.id }}"
+        hx-trigger="input changed delay:300ms, change delay:300ms"
+        hx-target="#line-{{ line.id }}-status" hx-swap="outerHTML">
+    <label>Beschreibung
+      <input type="text" id="{{ pid }}-description" name="description" maxlength="200" value="{{ v.description }}" required>
+    </label>
+    <label>Menge{% if line.kind != "free" %} ({{ line.unit }}){% endif %}
+      <input type="text" id="{{ pid }}-quantity" name="quantity" inputmode="numeric" value="{{ v.quantity }}">
+    </label>
+    {% if line.kind == "free" %}
+    <label>Einheit
+      <select name="unit" id="{{ pid }}-unit">
+        {% for u in units %}<option value="{{ u }}" {% if v.unit == u %}selected{% endif %}>{{ u }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Preis je Einheit (€)
+      <input type="text" id="{{ pid }}-manual_price" name="manual_price" inputmode="decimal" value="{{ v.manual_price }}">
+    </label>
+    {% elif line.kind == "fixed" %}
+    <label>Abweichender Preis (€, leer = Artikelpreis)
+      <input type="text" id="{{ pid }}-manual_price" name="manual_price" inputmode="decimal" value="{{ v.manual_price }}">
+    </label>
+    {% else %}
+    <label>Fester Stückpreis (€, leer = Kalkulation)
+      <input type="text" id="{{ pid }}-manual_price" name="manual_price" inputmode="decimal" value="{{ v.manual_price }}">
+    </label>
+    <details {% if v.wear or v.profit or v.discount or v.consumables or not v.rounding_enabled %}open{% endif %}>
+      <summary>Überschreibungen (leer = Wert vom Artikel bzw. aus den Einstellungen)</summary>
+      <label>Verschleiß und Ausschuss (%)
+        <input type="text" id="{{ pid }}-wear" name="wear" inputmode="decimal" value="{{ v.wear }}"></label>
+      <label>Gewinnaufschlag (%)
+        <input type="text" id="{{ pid }}-profit" name="profit" inputmode="decimal" value="{{ v.profit }}"></label>
+      <label>Rabatt (%)
+        <input type="text" id="{{ pid }}-discount" name="discount" inputmode="decimal" value="{{ v.discount }}"></label>
+      <label>Verbrauchsmaterial je Druck (€)
+        <input type="text" id="{{ pid }}-consumables" name="consumables" inputmode="decimal" value="{{ v.consumables }}"></label>
+      <label><input type="checkbox" id="{{ pid }}-rounding" name="rounding_enabled" value="1" {% if v.rounding_enabled %}checked{% endif %}> Preis runden</label>
+    </details>
+    {% endif %}
+    {% with errors={} %}{% include "partials/invoice_line_status.html" %}{% endwith %}
+  </form>
+  <form method="post" action="/rechnungen/{{ invoice.id }}/positionen/{{ line.id }}/loeschen">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="link-button">Position entfernen</button>
+  </form>
+</article>

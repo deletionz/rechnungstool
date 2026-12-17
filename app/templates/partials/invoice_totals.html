@@ -1,0 +1,10 @@
+<div id="totals" class="totals" aria-live="polite" {% if oob %}hx-swap-oob="true"{% endif %}>
+  <dl class="calc">
+    <dt>Positionen</dt><dd>{{ format_eur(totals.total - totals.shipping) }}</dd>
+    <dt>Versand{% if invoice.shipping_name %} ({{ invoice.shipping_name }}){% endif %}</dt><dd>{{ format_eur(totals.shipping) }}</dd>
+    <dt>Summe</dt><dd><strong>{{ format_eur(totals.total) }}</strong></dd>
+    <dt>Gewinn (nur intern)</dt><dd>{{ format_eur(totals.profit) }}</dd>
+  </dl>
+  {% if totals.has_problems %}<p class="error" role="alert">Mindestens eine Position hat keinen Preis und zählt mit 0 €.</p>{% endif %}
+  <p class="hint">Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.</p>
+</div>

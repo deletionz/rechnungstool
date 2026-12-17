@@ -35,3 +35,34 @@ def format_decimal(value: Decimal, places: int = 2) -> str:
 
 def format_eur(value: Decimal) -> str:
     return f"{format_decimal(value, 2)} €"
+
+
+INT_RE = re.compile(r"^\d+$")
+MAX_INT = 1_000_000
+MAX_DECIMAL = Decimal("1000000")
+
+
+def parse_int(raw: str | None, *, maximum: int = MAX_INT) -> int | None:
+    """Strict non-negative integer from form input (spaces ignored); None if invalid or too big."""
+    text = (raw or "").strip().replace(" ", "")
+    if len(text) > 9 or not INT_RE.match(text):
+        return None
+    value = int(text)
+    return value if value <= maximum else None
+
+
+def parse_amount(
+    raw: str, errors: dict, key: str, msg: str, *, empty=None, upper: Decimal = MAX_DECIMAL
+):
+    """Parse a decimal >= 0 into `errors[key]` on failure; empty input -> `empty`."""
+    try:
+        value = parse_decimal(raw, allow_empty=True)
+    except ValueError:
+        errors[key] = msg
+        return None
+    if value is None:
+        return empty
+    if value < 0 or value > upper:
+        errors[key] = msg
+        return None
+    return value

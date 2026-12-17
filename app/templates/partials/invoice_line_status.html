@@ -1,0 +1,10 @@
+<div id="line-{{ row.line.id }}-status" class="line-status" aria-live="polite">
+  {% for message in errors.values() %}<p class="error" role="alert">{{ message }}</p>{% endfor %}
+  {% if row.problem %}
+    <p class="error" role="alert">{{ row.problem }}</p>
+  {% elif row.unit_price is not none %}
+    <p>{{ row.line.quantity }} × {{ format_eur(row.unit_price) }} = <strong>{{ format_eur(row.line_total) }}</strong>
+    {% if row.profit is not none %}<span class="hint">· Gewinn {{ format_eur(row.profit) }}</span>{% endif %}</p>
+  {% endif %}
+</div>
+{% if oob %}{% include "partials/invoice_totals.html" %}{% endif %}

@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Rechnungsentwurf – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Rechnungsentwurf</h1>
+
+<section class="card">
+  <form method="post" action="/rechnungen/{{ invoice.id }}/kopf">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Kunde
+      <select name="customer_id">
+        <option value="">– bitte wählen –</option>
+        {% for c in customers %}
+        <option value="{{ c.id }}" {% if header.customer_id == c.id|string %}selected{% endif %}>{{ c.name }}{% if c.company %} ({{ c.company }}){% endif %}</option>
+        {% endfor %}
+      </select>
+      {% if errors.get("customer_id") %}<span class="error" role="alert">{{ errors["customer_id"] }}</span>{% endif %}
+    </label>
+    <label>Lieferdatum (leer = Rechnungsdatum)
+      <input type="date" name="delivery_date" value="{{ header.delivery_date }}">
+      {% if errors.get("delivery_date") %}<span class="error" role="alert">{{ errors["delivery_date"] }}</span>{% endif %}
+    </label>
+    <label>Zahlungsziel (Tage)
+      <input type="text" name="payment_days" inputmode="numeric" value="{{ header.payment_days }}">
+      {% if errors.get("payment_days") %}<span class="error" role="alert">{{ errors["payment_days"] }}</span>{% endif %}
+    </label>
+    <label>Versandart
+      <select name="shipping_method_id">
+        <option value="">Kein Versand</option>
+        {% for s in shipping_methods %}
+        <option value="{{ s.id }}" {% if header.shipping_method_id == s.id|string %}selected{% endif %}>{{ s.name }} ({{ format_eur(s.price) }})</option>
+        {% endfor %}
+      </select>
+      {% if errors.get("shipping_method_id") %}<span class="error" role="alert">{{ errors["shipping_method_id"] }}</span>{% endif %}
+    </label>
+    <label>Versandkosten (€)
+      <input type="text" name="shipping_amount" inputmode="decimal" value="{{ header.shipping_amount }}">
+      {% if errors.get("shipping_amount") %}<span class="error" role="alert">{{ errors["shipping_amount"] }}</span>{% endif %}
+    </label>
+    <button type="submit" class="primary">Kopfdaten speichern</button>
+  </form>
+</section>
+
+<h2>Positionen</h2>
+{% if not totals.lines %}<p class="hint">Noch keine Positionen.</p>{% endif %}
+{% for row in totals.lines %}{% include "partials/invoice_line.html" %}{% endfor %}
+
+<section class="card">
+  <h3>Artikel hinzufügen</h3>
+  <form method="post" action="/rechnungen/{{ invoice.id }}/positionen/artikel">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Artikel
+      <select name="article_id">
+        <option value="">– bitte wählen –</option>
+        {% for a in articles %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+      </select>
+      {% if errors.get("article_id") %}<span class="error" role="alert">{{ errors["article_id"] }}</span>{% endif %}
+    </label>
+    <label>Menge
+      <input type="text" name="quantity" inputmode="numeric" value="1">
+      {% if errors.get("article_quantity") %}<span class="error" role="alert">{{ errors["article_quantity"] }}</span>{% endif %}
+    </label>
+    <button type="submit" class="primary">Hinzufügen</button>
+  </form>
+</section>
+
+<section class="card">
+  <h3>Freie Position hinzufügen</h3>
+  {% set fe = errors.get("free", {}) %}
+  <form method="post" action="/rechnungen/{{ invoice.id }}/positionen/frei">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Beschreibung
+      <input type="text" name="description" maxlength="200" value="{{ add_values.get('description', '') }}">
+      {% if fe.get("description") %}<span class="error" role="alert">{{ fe["description"] }}</span>{% endif %}
+    </label>
+    <label>Menge
+      <input type="text" name="quantity" inputmode="numeric" value="{{ add_values.get('quantity', '1') }}">
+      {% if fe.get("quantity") %}<span class="error" role="alert">{{ fe["quantity"] }}</span>{% endif %}
+    </label>
+    <label>Einheit
+      <select name="unit">
+        {% for u in units %}<option value="{{ u }}" {% if add_values.get("unit") == u %}selected{% endif %}>{{ u }}</option>{% endfor %}
+      </select>
+      {% if fe.get("unit") %}<span class="error" role="alert">{{ fe["unit"] }}</span>{% endif %}
+    </label>
+    <label>Preis je Einheit (€)
+      <input type="text" name="unit_price" inputmode="decimal" value="{{ add_values.get('unit_price', '') }}">
+      {% if fe.get("unit_price") %}<span class="error" role="alert">{{ fe["unit_price"] }}</span>{% endif %}
+    </label>
+    <button type="submit" class="primary">Hinzufügen</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Summen</h2>
+  {% include "partials/invoice_totals.html" %}
+</section>
+
+<p><a href="/rechnungen">Zurück zur Liste</a> · <a href="/rechnungen/{{ invoice.id }}/loeschen">Entwurf löschen</a></p>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Entwurf löschen – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Entwurf löschen</h1>
+<section class="card narrow">
+  <p>Diesen Rechnungsentwurf mit allen Positionen wirklich löschen?</p>
+  <form method="post" action="/rechnungen/{{ invoice.id }}/loeschen">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary">Endgültig löschen</button>
+    <a href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}

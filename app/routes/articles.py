@@ -1,4 +1,3 @@
-import re
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -15,16 +14,15 @@ from app.filaments import (
     list_filaments,
 )
 from app.models import Accessory, Article, ArticleAccessory, LocalFilament, User
-from app.numbers import format_decimal, format_eur, parse_decimal
+from app.numbers import format_decimal, format_eur, parse_amount, parse_int
 from app.pricing import profit_eur
 from app.templating import render
 
 router = APIRouter()
 
 UNITS = ("Stück", "Stunde", "pauschal")
-INT_RE = re.compile(r"^\d+$")
-MAX_INT = 1_000_000
-MAX_DECIMAL = Decimal("1000000")
+_int = parse_int
+_dec = parse_amount
 OVERRIDES = (("wear", "Verschleiß"), ("profit", "Gewinn"), ("discount", "Rabatt"))
 STR_FIELDS = (
     "kind", "name", "unit", "fixed_price", "grams", "print_minutes", "labor_minutes",
@@ -38,29 +36,6 @@ def _plain(value: Decimal | None) -> str:
 
 def _percent(value: Decimal | None) -> str:
     return "" if value is None else _plain(value * 100)
-
-
-def _int(raw: str) -> int | None:
-    text = (raw or "").strip().replace(" ", "")
-    if len(text) > 9 or not INT_RE.match(text):
-        return None
-    value = int(text)
-    return value if value <= MAX_INT else None
-
-
-def _dec(raw: str, errors: dict, key: str, msg: str, *, empty=None, upper=MAX_DECIMAL):
-    """Parse a decimal >= 0; empty -> `empty`."""
-    try:
-        value = parse_decimal(raw, allow_empty=True)
-    except ValueError:
-        errors[key] = msg
-        return None
-    if value is None:
-        return empty
-    if value < 0 or value > upper:
-        errors[key] = msg
-        return None
-    return value
 
 
 def article_form(

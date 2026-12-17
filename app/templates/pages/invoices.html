@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Rechnungen – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Rechnungen</h1>
+<section class="card">
+  <form method="post" action="/rechnungen/neu">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary">Neue Rechnung</button>
+  </form>
+</section>
+<section class="card">
+  {% if rows %}
+  <ul class="list">
+    {% for invoice, customer_name in rows %}
+    <li>
+      {% if invoice.status == "draft" %}
+      <a href="/rechnungen/{{ invoice.id }}"><strong>Entwurf</strong></a>
+      {% else %}
+      <strong>{{ invoice.number }}</strong>
+      {% endif %}
+      <span class="hint">{{ customer_name or "ohne Kunde" }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hint">Noch keine Rechnung angelegt.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -121,14 +121,18 @@ def article_price(
     quantity: int = 1,
     *,
     bom: dict[int, int] | None = None,
+    overrides: dict[str, Decimal | bool | None] | None = None,
 ) -> PriceResult:
     """Price of a print article (single resolution path, also used by the live calculation).
 
     `quantity` is accepted for symmetry; the unit price does not depend on it. `bom` overrides the
-    stored bill of materials (used for unsaved form values).
+    stored bill of materials (used for unsaved form values). `overrides` (invoice line values:
+    wear, profit, discount, consumables, manual_price, rounding_enabled) layer on top of the
+    article's own overrides; a None value means "inherit from the article".
     """
     if article.kind != "print":
         raise ValueError("Nur Druckprodukte werden kalkuliert")
+    ov = {k: v for k, v in (overrides or {}).items() if v is not None}
     return price_for_values(
         db,
         grams=article.grams or Decimal("0"),
@@ -139,10 +143,10 @@ def article_price(
         accessory_cost=(
             accessory_cost_per_piece(db, article.id) if bom is None else accessory_cost_for(db, bom)
         ),
-        wear=article.wear,
-        profit=article.profit,
-        discount=article.discount,
-        consumables=article.consumables,
-        manual_price=article.manual_price,
-        rounding_enabled=article.rounding_enabled,
+        wear=ov.get("wear", article.wear),
+        profit=ov.get("profit", article.profit),
+        discount=ov.get("discount", article.discount),
+        consumables=ov.get("consumables", article.consumables),
+        manual_price=ov.get("manual_price", article.manual_price),
+        rounding_enabled=ov.get("rounding_enabled", article.rounding_enabled),
     )
