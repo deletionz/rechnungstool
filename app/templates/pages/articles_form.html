@@ -6,6 +6,7 @@
 <section class="card">
   <form method="post" action="{{ '/artikel/' ~ article.id if article else '/artikel' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if article %}<input type="hidden" name="article_id" value="{{ article.id }}">{% endif %}
     <label>Art
       <select name="kind" id="kind">
         <option value="print" {% if values.kind == "print" %}selected{% endif %}>Druckprodukt</option>
@@ -46,16 +47,11 @@
       <fieldset>
         <legend>Zubehör je Stück</legend>
         {% if errors.get("bom") %}<p class="error" role="alert">{{ errors["bom"] }}</p>{% endif %}
-        {% for acc_id, qty in bom_rows %}
-        <div class="row">
-          <select name="acc_id" aria-label="Zubehör">
-            <option value="">– kein Zubehör (Zeile entfernt) –</option>
-            {% for a in accessories %}<option value="{{ a.id }}" {% if acc_id == a.id|string %}selected{% endif %}>{{ a.name }} ({{ format_eur(a.unit_cost) }})</option>{% endfor %}
-          </select>
-          <input name="acc_qty" value="{{ qty }}" inputmode="numeric" aria-label="Menge je Stück" autocomplete="off">
+        <div id="bom-rows">
+          {% for acc_id, qty in bom_rows %}{% include "partials/bom_row.html" %}{% endfor %}
         </div>
-        {% endfor %}
-        <p class="hint">Zeile entfernen: Zubehör auf „kein Zubehör“ stellen. Zwei leere Zeilen stehen zum Hinzufügen bereit; nach dem Speichern erscheinen neue.</p>
+        <button type="button" hx-get="/artikel/stueckliste/zeile" hx-target="#bom-rows"
+                hx-swap="beforeend" hx-include="unset" hx-trigger="click">Zubehör hinzufügen</button>
       </fieldset>
 
       <details {% if values.wear or values.profit or values.discount or values.consumables or values.manual_price %}open{% endif %}>
@@ -69,7 +65,7 @@
       </details>
 
       <h2>Kalkulation</h2>
-      {% include "partials/calc_result.html" %}
+      {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}
     </div>
 
     <button type="submit" class="primary">Speichern</button>

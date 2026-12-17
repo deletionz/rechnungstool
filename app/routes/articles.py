@@ -13,7 +13,6 @@ from app.filaments import (
     article_price,
     default_local_filament,
     list_filaments,
-    price_for_values,
 )
 from app.models import Accessory, Article, ArticleAccessory, LocalFilament, User
 from app.numbers import format_decimal, format_eur, parse_decimal
@@ -80,7 +79,9 @@ def article_form(
     return raw
 
 
-def _parse(db: Session, raw: dict, *, require_name: bool) -> tuple[dict, dict[str, str]]:
+def _parse(
+    db: Session, raw: dict, *, require_name: bool, article: Article | None = None
+) -> tuple[dict, dict[str, str]]:
     """Validate form input. Returns (parsed values for the model/calculation, errors)."""
     errors: dict[str, str] = {}
     kind = raw["kind"]
@@ -121,34 +122,48 @@ def _parse(db: Session, raw: dict, *, require_name: bool) -> tuple[dict, dict[st
     parsed["manual_price"] = _dec(raw["manual_price"], errors, "manual_price", msg)
     parsed["rounding_enabled"] = raw["rounding_enabled"]
 
-    # Filament: "local:<id>" / "bambuddy:<ref>"; empty = default local filament.
+    # Filament: "local:<id>" / "bambuddy:<ref>"; empty = default local filament. An unchanged
+    # selection keeps the article's stored fallback name/price (e.g. deleted filament, Bambuddy down).
     source = ref = fname = price = None
     sel = raw["filament"]
-    if sel.startswith("local:"):
-        fil = db.get(LocalFilament, int(sel[6:])) if sel[6:].isdigit() else None
-        if fil is None:
-            errors["filament"] = "Dieses Filament gibt es nicht mehr."
+    if sel.startswith("local:") or sel.startswith("bambuddy:"):
+        source, _, ref = sel.partition(":")
+        if source == "local" and (_int(ref) is None):
+            errors["filament"] = "Bitte ein Filament aus der Liste wählen."
+        elif not ref or len(ref) > 200:
+            errors["filament"] = "Bitte ein Filament aus der Liste wählen."
         else:
-            source, ref, fname, price = "local", str(fil.id), fil.name, fil.price_per_kg
-    elif sel.startswith("bambuddy:") and len(sel) > 9:
-        source, ref = "bambuddy", sel[9:]  # price/name resolved by the Bambuddy branch (Task 13)
+            if source == "local":
+                ref = str(_int(ref))
+                fil = db.get(LocalFilament, int(ref))
+                if fil is not None:
+                    fname, price = fil.name, fil.price_per_kg
+            if (
+                price is None
+                and article is not None
+                and (article.filament_source, article.filament_ref) == (source, ref)
+            ):
+                fname, price = article.filament_name, article.filament_price_per_kg
+            if source == "local" and price is None:
+                errors["filament"] = "Dieses Filament gibt es nicht mehr."
     elif not sel:
         fil = default_local_filament(db)
         if fil is not None:
             source, ref, fname, price = "local", str(fil.id), fil.name, fil.price_per_kg
     else:
         errors["filament"] = "Bitte ein Filament aus der Liste wählen."
+    if "filament" in errors:
+        source = ref = fname = price = None
     parsed.update(
         filament_source=source, filament_ref=ref, filament_name=fname, filament_price_per_kg=price
     )
-
     # Bill of materials
     bom: dict[int, int] = {}
     for acc_raw, qty_raw in raw["bom"]:
         if not acc_raw:
             continue
         qty = _int(qty_raw or "1")
-        acc_id = int(acc_raw) if acc_raw.isdigit() and len(acc_raw) < 10 else None
+        acc_id = _int(acc_raw)
         if qty is None or qty < 1:
             errors["bom"] = "Menge je Stück: bitte eine ganze Zahl ab 1 angeben."
         elif acc_id is None or db.get(Accessory, acc_id) is None:
@@ -159,40 +174,20 @@ def _parse(db: Session, raw: dict, *, require_name: bool) -> tuple[dict, dict[st
     return parsed, errors
 
 
-def _calc_context(db: Session, raw: dict) -> dict:
-    """Context for partials/calc_result.html."""
+def _calc_context(db: Session, raw: dict, article: Article | None = None) -> dict:
+    """Context for partials/calc_result.html. Uses the same resolver as saved articles."""
     if raw["kind"] == "fixed":
         return {"info": "Keine Kalkulation bei Festpreis-Artikeln."}
-    parsed, errors = _parse(db, raw, require_name=False)
+    parsed, errors = _parse(db, raw, require_name=False, article=article)
     if errors:
         return {"errors": sorted(set(errors.values()))}
-    price = parsed["filament_price_per_kg"]
-    if price is None:
-        if parsed["filament_source"] == "bambuddy":
-            # Bambuddy price is not available here (Task 13); no stored fallback in a new form.
-            return {"errors": ["Filamentpreis nicht verfügbar. Bitte lokales Filament wählen."]}
-        return {"errors": [str(NoFilamentPrice())]}
-    cost = sum(
-        (Decimal(q) * db.get(Accessory, a).unit_cost for a, q in parsed["bom"].items()),
-        Decimal("0"),
-    )
-    result = price_for_values(
-        db,
-        grams=parsed["grams"],
-        print_minutes=Decimal(parsed["print_minutes"]),
-        labor_minutes=Decimal(parsed["labor_minutes"]),
-        pieces_per_plate=parsed["pieces_per_plate"],
-        filament_price_per_kg=price,
-        accessory_cost=cost,
-        wear=parsed["wear"],
-        profit=parsed["profit"],
-        discount=parsed["discount"],
-        consumables=parsed["consumables"],
-        manual_price=parsed["manual_price"],
-        rounding_enabled=parsed["rounding_enabled"],
-    )
+    transient = Article()  # never added to the session
+    _apply(transient, parsed)
+    try:
+        result = article_price(db, transient, None, bom=parsed["bom"])
+    except NoFilamentPrice as exc:
+        return {"errors": [str(exc)]}
     return {"result": result, "profit_eur": profit_eur(result, 1)}
-
 
 def _get_article(db: Session, article_id: int) -> Article:
     article = db.get(Article, article_id)
@@ -232,14 +227,14 @@ def _form_page(request, user, db, raw, errors, article, status_code=200, calc=No
     ):
         selected = f"local:{fil.id}"
     accessories = db.scalars(select(Accessory).order_by(func.lower(Accessory.name))).all()
-    rows = list(raw["bom"]) + [("", "1")] * 2
+    rows = list(raw["bom"])
     values = {k: v for k, v in raw.items() if k not in ("bom", "rounding_enabled")}
     return render(
         request, "pages/articles_form.html", status_code,
         user=user, values=values, errors=errors, article=article, filaments=filaments,
         filament_note=note, selected_filament=selected, accessories=accessories, bom_rows=rows,
         rounding_enabled=raw["rounding_enabled"], units=UNITS,
-        calc=calc if calc is not None else _calc_context(db, raw),
+        calc=calc if calc is not None else _calc_context(db, raw, article),
         format_eur=format_eur, format_decimal=format_decimal,
     )  # fmt: skip
 
@@ -300,15 +295,29 @@ def article_new(
     return _form_page(request, user, db, raw, {}, None, calc={"info": "Werte eingeben, dann erscheint die Kalkulation."})
 
 
+@router.get("/artikel/stueckliste/zeile")
+def bom_row(
+    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)
+) -> Response:
+    accessories = db.scalars(select(Accessory).order_by(func.lower(Accessory.name))).all()
+    return render(
+        request, "partials/bom_row.html", user=user, accessories=accessories,
+        acc_id="", qty="1", format_eur=format_eur,
+    )  # fmt: skip
+
+
 @router.post("/artikel/calc")
 def article_calc(
     request: Request,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     raw: dict = Depends(article_form),
+    article_id: str = Form(""),
 ) -> Response:
+    aid = _int(article_id)
+    article = db.get(Article, aid) if aid else None
     return render(request, "partials/calc_result.html", user=user, format_eur=format_eur,
-                  format_decimal=format_decimal, **_calc_context(db, raw))  # fmt: skip
+                  format_decimal=format_decimal, **_calc_context(db, raw, article))  # fmt: skip
 
 
 @router.post("/artikel")
@@ -350,7 +359,7 @@ def article_update(
     raw: dict = Depends(article_form),
 ) -> Response:
     article = _get_article(db, article_id)
-    parsed, errors = _parse(db, raw, require_name=True)
+    parsed, errors = _parse(db, raw, require_name=True, article=article)
     if errors:
         return _form_page(request, user, db, raw, errors, article, 422)
     _apply(article, parsed)

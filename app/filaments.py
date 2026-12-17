@@ -66,16 +66,25 @@ def resolve_filament_price(db: Session, article: Article, client: "BambuddyClien
     return article.filament_price_per_kg
 
 
+def accessory_cost_for(db: Session, bom: dict[int, int]) -> Decimal:
+    """Cost per piece of a bill of materials {accessory_id: qty_per_piece} at current prices."""
+    total = Decimal("0")
+    for acc_id, qty in bom.items():
+        acc = db.get(Accessory, acc_id)
+        if acc is not None:
+            total += Decimal(qty) * acc.unit_cost
+    return total
+
+
 def accessory_cost_per_piece(db: Session, article_id: int | None) -> Decimal:
     if article_id is None:
         return Decimal("0")
     rows = db.execute(
-        select(ArticleAccessory.qty_per_piece, Accessory.unit_cost)
-        .join(Accessory, Accessory.id == ArticleAccessory.accessory_id)
-        .where(ArticleAccessory.article_id == article_id)
+        select(ArticleAccessory.accessory_id, ArticleAccessory.qty_per_piece).where(
+            ArticleAccessory.article_id == article_id
+        )
     ).all()
-    return sum((Decimal(q) * c for q, c in rows), Decimal("0"))
-
+    return accessory_cost_for(db, {a: q for a, q in rows})
 
 def price_for_values(
     db: Session,
@@ -106,9 +115,18 @@ def price_for_values(
 
 
 def article_price(
-    db: Session, article: Article, client: "BambuddyClient | None", quantity: int = 1
+    db: Session,
+    article: Article,
+    client: "BambuddyClient | None",
+    quantity: int = 1,
+    *,
+    bom: dict[int, int] | None = None,
 ) -> PriceResult:
-    """Price of a print article. `quantity` is accepted for symmetry; the unit price does not depend on it."""
+    """Price of a print article (single resolution path, also used by the live calculation).
+
+    `quantity` is accepted for symmetry; the unit price does not depend on it. `bom` overrides the
+    stored bill of materials (used for unsaved form values).
+    """
     if article.kind != "print":
         raise ValueError("Nur Druckprodukte werden kalkuliert")
     return price_for_values(
@@ -118,7 +136,9 @@ def article_price(
         labor_minutes=Decimal(article.labor_minutes or 0),
         pieces_per_plate=article.pieces_per_plate or 1,
         filament_price_per_kg=resolve_filament_price(db, article, client),
-        accessory_cost=accessory_cost_per_piece(db, article.id),
+        accessory_cost=(
+            accessory_cost_per_piece(db, article.id) if bom is None else accessory_cost_for(db, bom)
+        ),
         wear=article.wear,
         profit=article.profit,
         discount=article.discount,

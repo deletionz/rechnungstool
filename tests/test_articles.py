@@ -140,3 +140,66 @@ def test_delete_article_keeps_draft_line(auth_client, make_draft):
         assert line.article_id is None
         assert line.description == "Muster-Vase" and line.line_total == D("11.98")
         assert db.get(Invoice, inv) is not None
+
+
+def test_nonsense_filament_and_accessory_ids_give_errors_not_500(auth_client):
+    fil, acc = _setup_refs()
+    cases = (
+        {"filament": "local:²"},
+        {"filament": "local:99999999999999999999"},
+        {"filament": "bambuddy:"},
+        {"acc_id": ["²"]},
+        {"acc_id": ["99999999999999999999"]},
+    )
+    for bad in cases:
+        r = auth_client.post("/artikel/calc", data=_form(fil, acc, **bad))
+        assert r.status_code == 200 and 'role="alert"' in r.text, bad
+        assert "Stückpreis" not in r.text
+        r = _create(auth_client, _form(fil, acc, **bad))
+        assert r.status_code == 422, bad
+    with SessionLocal() as db:
+        assert db.query(Article).count() == 0
+
+
+def test_deleted_local_filament_uses_same_fallback_in_calc_and_article_price(auth_client):
+    from app.filaments import article_price
+
+    fil, acc = _setup_refs()
+    _create(auth_client, _form(fil, acc))
+    with SessionLocal() as db:
+        db.delete(db.get(LocalFilament, fil))
+        db.commit()
+        expected = article_price(db, db.get(Article, 1), None).unit_price
+    assert expected == D("5.99")
+    page = auth_client.get("/artikel/1/bearbeiten").text
+    assert "5,99 €" in page
+    calc = auth_client.post("/artikel/calc", data={**_form(fil, acc), "article_id": "1"})
+    assert "5,99 €" in calc.text
+    # a new article cannot pick the vanished filament
+    assert _create(auth_client, _form(fil, acc)).status_code == 422
+
+
+def test_bom_row_partial_endpoint(auth_client):
+    _, acc = _setup_refs()
+    r = auth_client.get("/artikel/stueckliste/zeile")
+    assert r.status_code == 200
+    assert 'name="acc_id"' in r.text and f'value="{acc}"' in r.text and 'name="acc_qty"' in r.text
+    assert "<html" not in r.text
+    form = auth_client.get("/artikel/neu").text
+    assert 'hx-get="/artikel/stueckliste/zeile"' in form
+
+
+def test_bambuddy_fallback_survives_save(auth_client):
+    with SessionLocal() as db:
+        db.add(Article(kind="print", name="B", grams=D("10"), print_minutes=30, labor_minutes=0,
+                       pieces_per_plate=1, filament_source="bambuddy", filament_ref="42",
+                       filament_name="PLA Rot", filament_price_per_kg=D("18")))
+        db.commit()
+    data = _form(0, 0, name="B2", filament="bambuddy:42", acc_id=[], acc_qty=[])
+    assert _create(auth_client, data).status_code == 303  # creates a second article
+    r = auth_client.post("/artikel/1", data=data, follow_redirects=False)
+    assert r.status_code == 303
+    with SessionLocal() as db:
+        a = db.get(Article, 1)
+        assert a.filament_price_per_kg == D("18") and a.filament_name == "PLA Rot"
+        assert db.get(Article, 2).filament_price_per_kg is None  # new article has no fallback
