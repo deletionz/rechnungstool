@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
 </head>
-<body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+<body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'>
   <header class="topbar">
     <a class="brand" href="/">Rechnungstool</a>
     {% if user %}

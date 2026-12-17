@@ -1,3 +1,4 @@
+from app.csrf import session_csrf_token
 from app.db import SessionLocal
 from app.models import AppSettings, User
 from app.settings_service import get_settings
@@ -37,6 +38,7 @@ def test_setup_creates_user_and_locks_setup(client, setup_payload):
     # logged in right after setup
     assert client.get("/", follow_redirects=False).status_code == 200
     # a second setup attempt must not create another user
+    token = client.headers.get("X-CSRF-Token") or session_csrf_token(client.cookies.get("rt_session"))
     r = client.post("/setup", data={**setup_payload, "username": "zweiter", "csrf_token": token},
                     follow_redirects=False)
     assert r.status_code == 303
@@ -86,3 +88,40 @@ def test_get_settings_creates_row_with_defaults(client):
         assert str(s.kwh_price) == "0.41"
         assert get_settings(db).id == 1
         assert db.query(AppSettings).count() == 1
+
+
+def test_claim_setup_is_atomic(client):
+    from app.routes.setup import claim_setup
+
+    with SessionLocal() as db1, SessionLocal() as db2:
+        get_settings(db1)
+        assert claim_setup(db1) is True
+        db1.commit()
+        assert claim_setup(db2) is False
+
+
+def test_parallel_setup_creates_one_user(client, setup_payload):
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    clients = [TestClient(client.app) for _ in range(3)]
+    tokens = [get_csrf(c, "/setup") for c in clients]
+    barrier = threading.Barrier(3)
+    results = []
+
+    def go(c, token, name):
+        barrier.wait()
+        r = c.post("/setup", data={**setup_payload, "username": name, "csrf_token": token},
+                   follow_redirects=False)
+        results.append(r.status_code)
+
+    threads = [threading.Thread(target=go, args=(c, t, f"user{i}"))
+               for i, (c, t) in enumerate(zip(clients, tokens))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == [303, 303, 303]
+    with SessionLocal() as db:
+        assert db.query(User).count() == 1

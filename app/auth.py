@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, Request, Response
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -77,14 +78,27 @@ def login(db: Session, username: str, password: str, now: datetime) -> str | Non
     if user.locked_until is not None and now < user.locked_until:
         raise LoginLocked(user.locked_until)
     if not verify_password(user.password_hash, password):
-        user.failed_attempts += 1
-        if user.failed_attempts >= MAX_FAILED_ATTEMPTS:
-            user.locked_until = now + LOCK_DURATION
-            user.failed_attempts = 0
+        # Atomic increment in SQL: parallel failed attempts must each count once.
+        attempts = db.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(failed_attempts=User.failed_attempts + 1)
+            .returning(User.failed_attempts)
+        ).scalar_one()
+        if attempts >= MAX_FAILED_ATTEMPTS:
+            db.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(locked_until=now + LOCK_DURATION, failed_attempts=0)
+            )
         db.commit()
         return None
-    user.failed_attempts = 0
-    user.locked_until = None
+    # Password was right: re-check the lock against the DB (a parallel request
+    # may have locked the account while argon2 was running).
+    db.refresh(user)
+    if user.locked_until is not None and now < user.locked_until:
+        raise LoginLocked(user.locked_until)
+    db.execute(update(User).where(User.id == user.id).values(failed_attempts=0, locked_until=None))
     db.commit()
     return create_session(db, user, now)
 

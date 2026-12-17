@@ -4,11 +4,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse, Response
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import MIN_PASSWORD_LENGTH, create_session, hash_password, set_session_cookie, utcnow
 from app.db import get_db
-from app.models import User
+from app.models import AppSettings, User
 from app.numbers import parse_decimal
 from app.settings_service import get_settings
 from app.templating import render
@@ -26,6 +28,16 @@ def _current_year(tz: str) -> int:
         return datetime.now(ZoneInfo(tz)).year
     except ZoneInfoNotFoundError:
         return datetime.now().year
+
+
+def claim_setup(db: Session) -> bool:
+    """Flip setup_complete False -> True in one statement; True only for the winner."""
+    result = db.execute(
+        update(AppSettings)
+        .where(AppSettings.id == 1, AppSettings.setup_complete.is_(False))
+        .values(setup_complete=True)
+    )
+    return result.rowcount == 1
 
 
 def _form_defaults() -> dict[str, str]:
@@ -67,7 +79,12 @@ def setup_submit(
     if settings.setup_complete:
         return RedirectResponse("/", status_code=303)
 
-    raw = {k: v for k, v in locals().items() if k in TEXT_FIELDS}
+    raw = {
+        "username": username, "company_name": company_name, "owner_name": owner_name,
+        "street": street, "zip_code": zip_code, "city": city, "tax_number": tax_number,
+        "vat_id": vat_id, "email": email, "phone": phone, "bank_holder": bank_holder,
+        "iban": iban, "bic": bic, "bank_name": bank_name,
+    }  # fmt: skip
     values = {k: v.strip() for k, v in raw.items()}
     values.update(start_seq=start_seq, hourly_rate=hourly_rate, consumables=consumables)
     errors: dict[str, str] = {}
@@ -111,6 +128,11 @@ def setup_submit(
     if errors:
         return render(request, "pages/setup.html", 422, values=values, errors=errors)
 
+    # Atomically claim the setup; a parallel request that lost the race is sent home.
+    if not claim_setup(db):
+        db.rollback()
+        return RedirectResponse("/", status_code=303)
+    db.refresh(settings)
     for field in TEXT_FIELDS:
         if field != "username":
             setattr(settings, field, values[field])
@@ -118,10 +140,13 @@ def setup_submit(
     settings.start_seq = seq
     settings.hourly_rate = rates["hourly_rate"]
     settings.consumables = rates["consumables"]
-    settings.setup_complete = True
     user = User(username=values["username"], password_hash=hash_password(password))
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return RedirectResponse("/", status_code=303)
     request.app.state.setup_complete = True
 
     token = create_session(db, user, utcnow())

@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Config
+from app.csrf import session_csrf_token
 from app.main import create_app
 
 TEST_USERNAME = "erika"
@@ -55,7 +56,7 @@ def setup_payload() -> dict[str, str]:
 def auth_client(client, setup_payload):
     """TestClient with a completed first-time setup and a logged-in session.
 
-    The CSRF token is preset as default header `X-CSRF-Token`, so later tests
+    The session-derived CSRF token is preset as default header `X-CSRF-Token`, so later tests
     can POST without adding a token. Username/password: TEST_USERNAME /
     TEST_PASSWORD from this module.
     """
@@ -63,5 +64,5 @@ def auth_client(client, setup_payload):
     r = client.post("/setup", data={**setup_payload, "csrf_token": token},
                     follow_redirects=False)
     assert r.status_code == 303, r.text
-    client.headers["X-CSRF-Token"] = client.cookies.get("rt_csrf")
+    client.headers["X-CSRF-Token"] = session_csrf_token(client.cookies.get("rt_session"))
     return client

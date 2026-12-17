@@ -8,9 +8,9 @@ from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from app.auth import NotAuthenticated
+from app.auth import SESSION_COOKIE, NotAuthenticated, get_session_user, utcnow
 from app.config import Config
-from app.csrf import CSRF_COOKIE, new_token, verify_csrf
+from app.csrf import CSRF_COOKIE, is_valid_token, new_token, session_csrf_token, verify_csrf
 from app.db import SessionLocal, init_engine, run_migrations
 from app.routes import auth as auth_routes
 from app.routes import dashboard as dashboard_routes
@@ -20,6 +20,11 @@ from app.settings_service import get_settings
 STATIC_DIR = Path(__file__).parent / "static"
 DB_FILENAME = "rechnungstool.sqlite3"
 SETUP_OPEN_PATHS = ("/setup", "/static", "/healthz")
+
+
+def _has_valid_session(token: str) -> bool:
+    with SessionLocal() as db:
+        return get_session_user(db, token, utcnow()) is not None
 
 
 def _is_setup_complete() -> bool:
@@ -34,6 +39,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_path = config.data_dir / DB_FILENAME
     run_migrations(db_path)
     app.state.engine = init_engine(db_path)
+    with SessionLocal() as db:
+        get_settings(db)  # make sure row 1 exists before concurrent requests
     yield
     app.state.engine.dispose()
 
@@ -52,13 +59,23 @@ def create_app(config: Config) -> FastAPI:
     @app.middleware("http")
     async def guard(request: Request, call_next) -> Response:
         """CSRF cookie bootstrap and first-run redirect to /setup."""
-        token = request.cookies.get(CSRF_COOKIE)
-        fresh = token is None
-        if fresh:
-            token = new_token()
-        request.state.csrf_token = token
-
         path = request.url.path
+        session_cookie = request.cookies.get(SESSION_COOKIE)
+        bound = False
+        if session_cookie and not path.startswith("/static"):
+            bound = await run_in_threadpool(_has_valid_session, session_cookie)
+        if bound:
+            # Authenticated: token derived from the session, cookie is irrelevant.
+            token = session_csrf_token(session_cookie)
+            fresh = False
+        else:
+            token = request.cookies.get(CSRF_COOKIE)
+            fresh = not is_valid_token(token)
+            if fresh:
+                token = new_token()
+        request.state.csrf_token = token
+        request.state.csrf_session_bound = bound
+
         open_path = any(path == p or path.startswith(p + "/") for p in SETUP_OPEN_PATHS)
         if not open_path and not app.state.setup_complete:
             if await run_in_threadpool(_is_setup_complete):
