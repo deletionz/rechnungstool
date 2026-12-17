@@ -13,6 +13,7 @@ from app.config import Config
 from app.csrf import CSRF_COOKIE, is_valid_token, new_token, session_csrf_token, verify_csrf
 from app.db import SessionLocal, init_engine, run_migrations
 from app.routes import accessories as accessory_routes
+from app.routes import articles as article_routes
 from app.routes import auth as auth_routes
 from app.routes import customers as customer_routes
 from app.routes import dashboard as dashboard_routes
@@ -109,6 +110,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(settings_routes.router)
     app.include_router(customer_routes.router)
     app.include_router(accessory_routes.router)
+    app.include_router(article_routes.router)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

@@ -1,0 +1,15 @@
+<div id="calc-result" aria-live="polite">
+{% if errors %}
+  {% for e in errors %}<p class="error" role="alert">{{ e }}</p>{% endfor %}
+{% elif info %}
+  <p class="hint">{{ info }}</p>
+{% elif result %}
+  <dl class="calc">
+    <dt>Selbstkosten je Platte</dt><dd>{{ format_eur(result.cost_per_plate) }}</dd>
+    <dt>Selbstkosten je Stück</dt><dd>{{ format_eur(result.cost_per_piece) }}</dd>
+    <dt>Stückpreis ungerundet</dt><dd>{{ format_decimal(result.unit_price_raw, 4) }} €</dd>
+    <dt>{{ "Stückpreis (manuell)" if result.manual else "Stückpreis (gerundet)" }}</dt><dd><strong>{{ format_eur(result.unit_price) }}</strong></dd>
+    <dt>Gewinn je Stück</dt><dd>{{ format_eur(profit_eur) }}</dd>
+  </dl>
+{% endif %}
+</div>

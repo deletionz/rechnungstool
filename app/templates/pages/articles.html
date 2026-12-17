@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Artikel – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Artikel</h1>
+<section class="card">
+  <a href="/artikel/neu" class="button primary">Neuer Artikel</a>
+</section>
+<section class="card">
+  {% if articles %}
+  <ul class="list">
+    {% for a in articles %}
+    <li>
+      <a href="/artikel/{{ a.id }}/bearbeiten"><strong>{{ a.name }}</strong></a>
+      <span class="hint">{{ "Druckprodukt" if a.kind == "print" else "Festpreis" }} · {{ prices[a.id] }} je {{ a.unit }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="hint">Noch kein Artikel angelegt.</p>
+  {% endif %}
+</section>
+{% endblock %}

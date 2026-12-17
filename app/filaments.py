@@ -1,0 +1,128 @@
+"""Filament list and price resolution (local source; Bambuddy is added in Task 13)."""
+
+from dataclasses import dataclass, replace
+from decimal import Decimal
+from typing import TYPE_CHECKING
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Accessory, Article, ArticleAccessory, LocalFilament
+from app.pricing import PriceResult, PrintJob, RoundingMode, calculate
+from app.settings_service import calc_params_from_settings, get_settings
+
+if TYPE_CHECKING:
+    from app.bambuddy import BambuddyClient
+
+
+class NoFilamentPrice(ValueError):
+    """The article has no filament price at all."""
+
+    def __init__(self) -> None:
+        super().__init__("Kein Filament/Preis hinterlegt")
+
+
+@dataclass(frozen=True)
+class FilamentOption:
+    source: str  # "bambuddy" | "local"
+    ref: str
+    name: str
+    price_per_kg: Decimal
+
+
+def default_local_filament(db: Session) -> LocalFilament | None:
+    """The default local filament, else the first one, else None."""
+    rows = db.scalars(select(LocalFilament).order_by(LocalFilament.id)).all()
+    for row in rows:
+        if row.is_default:
+            return row
+    return rows[0] if rows else None
+
+
+def list_filaments(
+    db: Session, client: "BambuddyClient | None"
+) -> tuple[list[FilamentOption], str | None]:
+    """Selectable filaments plus a note if Bambuddy was unreachable (always None for now)."""
+    options = [
+        FilamentOption("local", str(f.id), f.name, f.price_per_kg)
+        for f in db.scalars(select(LocalFilament).order_by(LocalFilament.id))
+    ]
+    return options, None
+
+
+def resolve_filament_price(db: Session, article: Article, client: "BambuddyClient | None") -> Decimal:
+    """Current price per kg; updates the article's stored fallback price."""
+    if article.filament_source == "local" and article.filament_ref:
+        try:
+            fil = db.get(LocalFilament, int(article.filament_ref))
+        except ValueError:
+            fil = None
+        if fil is not None:
+            article.filament_price_per_kg = fil.price_per_kg
+            article.filament_name = fil.name
+            return fil.price_per_kg
+    if article.filament_price_per_kg is None:
+        raise NoFilamentPrice
+    return article.filament_price_per_kg
+
+
+def accessory_cost_per_piece(db: Session, article_id: int | None) -> Decimal:
+    if article_id is None:
+        return Decimal("0")
+    rows = db.execute(
+        select(ArticleAccessory.qty_per_piece, Accessory.unit_cost)
+        .join(Accessory, Accessory.id == ArticleAccessory.accessory_id)
+        .where(ArticleAccessory.article_id == article_id)
+    ).all()
+    return sum((Decimal(q) * c for q, c in rows), Decimal("0"))
+
+
+def price_for_values(
+    db: Session,
+    *,
+    grams: Decimal,
+    print_minutes: Decimal,
+    labor_minutes: Decimal,
+    pieces_per_plate: int,
+    filament_price_per_kg: Decimal,
+    accessory_cost: Decimal,
+    wear: Decimal | None = None,
+    profit: Decimal | None = None,
+    discount: Decimal | None = None,
+    consumables: Decimal | None = None,
+    manual_price: Decimal | None = None,
+    rounding_enabled: bool = True,
+) -> PriceResult:
+    """Combine settings with per-article overrides (None = use the settings default)."""
+    settings = get_settings(db)
+    params = calc_params_from_settings(settings, filament_price_per_kg)
+    overrides = {"wear": wear, "profit": profit, "discount": discount, "consumables": consumables}
+    params = replace(params, **{k: v for k, v in overrides.items() if v is not None})
+    job = PrintJob(grams, print_minutes, labor_minutes, pieces_per_plate, accessory_cost)
+    return calculate(
+        job, params, RoundingMode(settings.rounding_mode),
+        rounding_enabled=rounding_enabled, manual_price=manual_price,
+    )  # fmt: skip
+
+
+def article_price(
+    db: Session, article: Article, client: "BambuddyClient | None", quantity: int = 1
+) -> PriceResult:
+    """Price of a print article. `quantity` is accepted for symmetry; the unit price does not depend on it."""
+    if article.kind != "print":
+        raise ValueError("Nur Druckprodukte werden kalkuliert")
+    return price_for_values(
+        db,
+        grams=article.grams or Decimal("0"),
+        print_minutes=Decimal(article.print_minutes or 0),
+        labor_minutes=Decimal(article.labor_minutes or 0),
+        pieces_per_plate=article.pieces_per_plate or 1,
+        filament_price_per_kg=resolve_filament_price(db, article, client),
+        accessory_cost=accessory_cost_per_piece(db, article.id),
+        wear=article.wear,
+        profit=article.profit,
+        discount=article.discount,
+        consumables=article.consumables,
+        manual_price=article.manual_price,
+        rounding_enabled=article.rounding_enabled,
+    )

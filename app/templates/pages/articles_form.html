@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "partials/settings_fields.html" import field with context %}
+{% block title %}{{ "Artikel bearbeiten" if article else "Neuer Artikel" }} – Rechnungstool{% endblock %}
+{% block content %}
+<h1>{{ "Artikel bearbeiten" if article else "Neuer Artikel" }}</h1>
+<section class="card">
+  <form method="post" action="{{ '/artikel/' ~ article.id if article else '/artikel' }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Art
+      <select name="kind" id="kind">
+        <option value="print" {% if values.kind == "print" %}selected{% endif %}>Druckprodukt</option>
+        <option value="fixed" {% if values.kind == "fixed" %}selected{% endif %}>Festpreis</option>
+      </select>
+    </label>
+    {{ field("name", "Name", required=true) }}
+    <label>Einheit
+      <select name="unit">
+        {% for u in units %}<option value="{{ u }}" {% if values.unit == u %}selected{% endif %}>{{ u }}</option>{% endfor %}
+      </select>
+      {% if errors.get("unit") %}<span class="error" role="alert">{{ errors["unit"] }}</span>{% endif %}
+    </label>
+
+    <div id="fixed-part" {% if values.kind != "fixed" %}hidden{% endif %}>
+      {{ field("fixed_price", "Preis", inputmode="decimal", suffix="€") }}
+    </div>
+
+    <div id="print-part" {% if values.kind == "fixed" %}hidden{% endif %}
+         hx-post="/artikel/calc" hx-trigger="input changed delay:300ms, change delay:300ms"
+         hx-include="closest form" hx-target="#calc-result" hx-swap="outerHTML">
+      {{ field("grams", "Gewicht je Platte", inputmode="decimal", suffix="g") }}
+      {{ field("print_minutes", "Druckzeit je Platte", inputmode="numeric", suffix="Minuten") }}
+      {{ field("labor_minutes", "Arbeitszeit je Platte", inputmode="numeric", suffix="Minuten") }}
+      {{ field("pieces_per_plate", "Stück pro Platte", inputmode="numeric") }}
+      <label>Filament
+        <select name="filament">
+          {% if not filaments %}<option value="">Kein Filament angelegt</option>{% endif %}
+          {% for f in filaments %}
+          {% set val = f.source ~ ":" ~ f.ref %}
+          <option value="{{ val }}" {% if val == selected_filament %}selected{% endif %}>{{ f.name }} ({{ format_eur(f.price_per_kg) }}/kg)</option>
+          {% endfor %}
+        </select>
+        {% if errors.get("filament") %}<span class="error" role="alert">{{ errors["filament"] }}</span>{% endif %}
+      </label>
+      {% if filament_note %}<p class="hint">{{ filament_note }}</p>{% endif %}
+
+      <fieldset>
+        <legend>Zubehör je Stück</legend>
+        {% if errors.get("bom") %}<p class="error" role="alert">{{ errors["bom"] }}</p>{% endif %}
+        {% for acc_id, qty in bom_rows %}
+        <div class="row">
+          <select name="acc_id" aria-label="Zubehör">
+            <option value="">– kein Zubehör (Zeile entfernt) –</option>
+            {% for a in accessories %}<option value="{{ a.id }}" {% if acc_id == a.id|string %}selected{% endif %}>{{ a.name }} ({{ format_eur(a.unit_cost) }})</option>{% endfor %}
+          </select>
+          <input name="acc_qty" value="{{ qty }}" inputmode="numeric" aria-label="Menge je Stück" autocomplete="off">
+        </div>
+        {% endfor %}
+        <p class="hint">Zeile entfernen: Zubehör auf „kein Zubehör“ stellen. Zwei leere Zeilen stehen zum Hinzufügen bereit; nach dem Speichern erscheinen neue.</p>
+      </fieldset>
+
+      <details {% if values.wear or values.profit or values.discount or values.consumables or values.manual_price %}open{% endif %}>
+        <summary>Überschreibungen (leer = Standard aus den Einstellungen)</summary>
+        {{ field("wear", "Verschleiß und Ausschuss", inputmode="decimal", suffix="%") }}
+        {{ field("profit", "Gewinnaufschlag", inputmode="decimal", suffix="%") }}
+        {{ field("discount", "Rabatt", inputmode="decimal", suffix="%") }}
+        {{ field("consumables", "Verbrauchsmaterial je Druck", inputmode="decimal", suffix="€") }}
+        {{ field("manual_price", "Fester Stückpreis (statt Kalkulation)", inputmode="decimal", suffix="€") }}
+        <label><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
+      </details>
+
+      <h2>Kalkulation</h2>
+      {% include "partials/calc_result.html" %}
+    </div>
+
+    <button type="submit" class="primary">Speichern</button>
+    <a href="/artikel">Abbrechen</a>
+    {% if article %}<a href="/artikel/{{ article.id }}/loeschen">Löschen</a>{% endif %}
+  </form>
+</section>
+<script>
+  (function () {
+    var kind = document.getElementById("kind");
+    kind.addEventListener("change", function () {
+      document.getElementById("fixed-part").hidden = kind.value !== "fixed";
+      document.getElementById("print-part").hidden = kind.value === "fixed";
+    });
+  })();
+</script>
+{% endblock %}

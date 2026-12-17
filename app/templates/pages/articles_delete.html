@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Artikel löschen – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Artikel löschen</h1>
+<section class="card narrow">
+  <p>Wirklich löschen: <strong>{{ article.name }}</strong>?</p>
+  <p class="hint">Entwürfe behalten ihre Positionen mit Beschreibung und Preis und verlieren nur den Verweis auf den Artikel. Bereits erstellte Rechnungen bleiben unverändert.</p>
+  <form method="post" action="/artikel/{{ article.id }}/loeschen">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary">Endgültig löschen</button>
+    <a href="/artikel">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}
