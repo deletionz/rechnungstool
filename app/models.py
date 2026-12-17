@@ -7,13 +7,14 @@ from sqlalchemy import JSON, ForeignKey, Index, Integer, String, UniqueConstrain
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 from sqlalchemy.orm import attributes as orm_attributes
 
+from app.clock import local_now
 from app.db import Base, DecimalText, lock_for_write
 
 D = Decimal
 
 
 def _now() -> datetime:
-    return datetime.now()
+    return local_now()  # naive wall time in the configured zone
 
 
 class User(Base):

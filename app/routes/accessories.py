@@ -1,5 +1,4 @@
 import re
-from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -8,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
+from app.clock import local_now
 from app.db import get_db
 from app.models import Accessory, ArticleAccessory, StockMovement, User
 from app.numbers import format_eur, parse_decimal
@@ -123,7 +123,8 @@ def accessory_create(
     db.add(accessory)
     db.flush()
     if parsed["stock"]:
-        book(db, accessory.id, parsed["stock"], "Anfangsbestand", now=datetime.now())
+        now = local_now(request.app.state.config.tz)
+        book(db, accessory.id, parsed["stock"], "Anfangsbestand", now=now)
     db.commit()
     return RedirectResponse("/zubehoer", status_code=303)
 
@@ -210,7 +211,7 @@ def accessory_booking(
         errors["reason"] = "Bitte einen Grund angeben."
     if errors:
         return _detail_page(request, user, db, accessory, values, errors, 422)
-    book(db, accessory_id, amount, values["reason"], now=datetime.now())
+    book(db, accessory_id, amount, values["reason"], now=local_now(request.app.state.config.tz))
     db.commit()
     return RedirectResponse(f"/zubehoer/{accessory_id}", status_code=303)
 

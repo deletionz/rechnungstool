@@ -10,6 +10,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.auth import SESSION_COOKIE, NotAuthenticated, get_session_user, utcnow
 from app.backup import BackupScheduler
+from app.clock import set_default_tz
 from app.config import DB_FILENAME, Config
 from app.csrf import CSRF_COOKIE, is_valid_token, new_token, session_csrf_token, verify_csrf
 from app.db import SessionLocal, init_engine, run_migrations
@@ -73,6 +74,7 @@ def create_app(config: Config) -> FastAPI:
     app = FastAPI(title="Rechnungstool", lifespan=_lifespan, dependencies=[Depends(verify_csrf)])
     app.state.config = config
     app.state.setup_complete = False
+    set_default_tz(config.tz)  # one clock: model defaults and routes use the configured zone
 
     @app.middleware("http")
     async def guard(request: Request, call_next) -> Response:

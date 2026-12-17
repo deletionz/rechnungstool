@@ -1,6 +1,4 @@
-from datetime import datetime
 from decimal import Decimal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse, Response
@@ -9,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import MIN_PASSWORD_LENGTH, create_session, hash_password, set_session_cookie, utcnow
+from app.clock import local_today
 from app.db import get_db
 from app.models import AppSettings, User
 from app.numbers import parse_decimal
@@ -24,10 +23,7 @@ TEXT_FIELDS = (
 
 
 def _current_year(tz: str) -> int:
-    try:
-        return datetime.now(ZoneInfo(tz)).year
-    except ZoneInfoNotFoundError:
-        return datetime.now().year
+    return local_today(tz).year  # invalid/unknown zone: system time (see app.clock)
 
 
 def claim_setup(db: Session) -> bool:

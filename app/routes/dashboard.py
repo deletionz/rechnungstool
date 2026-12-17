@@ -1,12 +1,11 @@
-from datetime import datetime
 from decimal import Decimal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
+from app.clock import local_today
 from app.db import get_db
 from app.invoices import is_overdue
 from app.models import Invoice, User
@@ -18,10 +17,7 @@ router = APIRouter()
 
 
 def _today(request: Request):
-    try:
-        return datetime.now(ZoneInfo(request.app.state.config.tz)).date()
-    except (ZoneInfoNotFoundError, ValueError):
-        return datetime.now().astimezone().date()
+    return local_today(request.app.state.config.tz)
 
 
 @router.get("/")
