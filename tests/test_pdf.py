@@ -198,3 +198,19 @@ def test_pdf_cancellation_reference():
                    cancels_date=date(2025, 12, 30))
     text = " ".join(_pdf_text(render_invoice_pdf(doc, None)).split())
     assert "Stornorechnung zu Rechnung 2025-014 vom 30.12.2025" in text
+
+
+def test_html_renders_from_invoice_with_integer_quantities():
+    # InvoiceLine.quantity is an int column; the real finalize path must render it.
+    lines = [
+        SimpleNamespace(position=1, description="Halter", unit="Stück", quantity=2,
+                        unit_price=D("5.00"), line_total=D("10.00")),
+    ]
+    inv = SimpleNamespace(
+        kind="invoice", number="2026-007", invoice_date=date(2026, 1, 30),
+        delivery_date=date(2026, 1, 30), payment_days=14, shipping_name="",
+        shipping_amount=D("0"), total=D("10.00"), company_snapshot=COMPANY,
+        customer_snapshot=CUSTOMER, lines=lines,
+    )  # fmt: skip
+    html = render_invoice_html(document_from_invoice(inv), None)
+    assert ">2<" in html.replace(" ", "")

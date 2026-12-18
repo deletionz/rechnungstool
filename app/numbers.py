@@ -94,9 +94,11 @@ def parse_money(
 UNITS = ("Stück", "Stunde", "pauschal")
 
 
-def plain(value: Decimal | None) -> str:
-    """Decimal as German input text without trailing zeros; None -> empty."""
-    return "" if value is None else format(value.normalize(), "f").replace(".", ",")
+def plain(value: Decimal | int | None) -> str:
+    """Number as German input text without trailing zeros; None -> empty."""
+    if value is None:
+        return ""
+    return format(Decimal(value).normalize(), "f").replace(".", ",")
 
 
 def percent(value: Decimal | None) -> str:
