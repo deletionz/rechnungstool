@@ -559,25 +559,29 @@ def invoice_header(
     invoice.customer_id = customer.id if customer else None
     invoice.delivery_date = delivery
     invoice.payment_days = days
+    old_method_id = invoice.shipping_method_id
     set_shipping(db, invoice, method, amount)  # commits
-    if htmx:  # auto-save: fresh values (e.g. the new method's shipping amount) and totals
-        return _header_partial(request, user, db, invoice, client, {}, _header_values(invoice), 200)
+    if htmx:  # auto-save: only what changed on the server goes back (see `_header_partial`)
+        return _header_partial(
+            request, user, db, invoice, client, {}, _header_values(invoice), 200,
+            shipping_changed=invoice.shipping_method_id != old_method_id,
+        )  # fmt: skip
     return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
 
 
 def _header_partial(
     request: Request, user: User, db: Session, invoice: Invoice, client: BambuddyClient | None,
-    errors: dict, header: dict, status_code: int,
+    errors: dict, header: dict, status_code: int, *, shipping_changed: bool = False,
 ) -> Response:  # fmt: skip
-    """The header form (swapped by htmx) plus the totals out of band."""
+    """Answer of the header auto-save: status, field errors and totals out of band; the shipping
+    amount field only when the method changed (the only value the server sets itself). The form
+    is never replaced, so input in other fields made during the request survives."""
     totals = draft_totals(db, invoice, client)
     commit_fallbacks(db)
     return render(
-        request, "partials/invoice_header.html", status_code, user=user, invoice=invoice,
+        request, "partials/invoice_header_saved.html", status_code, user=user, invoice=invoice,
         totals=totals, errors=errors, header=header, header_saved=not errors, oob=True,
-        customers=db.scalars(select(Customer).order_by(func.lower(Customer.name))).all(),
-        shipping_methods=db.scalars(select(ShippingMethod).order_by(ShippingMethod.id)).all(),
-        format_eur=format_eur,
+        shipping_changed=shipping_changed, format_eur=format_eur,
     )  # fmt: skip
 
 

@@ -1,0 +1,2 @@
+{% set header_errors = ["customer_id", "delivery_date", "payment_days", "shipping_method_id", "shipping_amount"]|select("in", errors)|list %}
+<span id="header-status" role="status"{% if oob %} hx-swap-oob="true"{% endif %}>{% if header_errors %}<span class="error">Nicht gespeichert – bitte die markierten Felder prüfen.</span>{% elif header_saved %}<span class="hint">Gespeichert.</span>{% endif %}</span>

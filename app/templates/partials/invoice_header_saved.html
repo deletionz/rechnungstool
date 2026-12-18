@@ -1,0 +1,7 @@
+{# htmx answer of the header auto-save: out-of-band updates only, never the form itself. #}
+{% include "partials/invoice_header_status.html" %}
+{% for name in ["customer_id", "delivery_date", "payment_days", "shipping_method_id", "shipping_amount"] %}
+<span id="header-err-{{ name }}" class="error" role="alert" hx-swap-oob="true">{{ errors.get(name, "") }}</span>
+{% endfor %}
+{% if shipping_changed %}{% include "partials/invoice_header_amount.html" %}{% endif %}
+{% include "partials/invoice_totals.html" %}

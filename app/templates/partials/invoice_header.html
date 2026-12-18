@@ -1,9 +1,11 @@
-{# Header of a draft. Saved automatically on every change (htmx swaps this form and the totals);
-   the button stays as fallback without JavaScript. Adding a line reloads the page, so unsaved
-   header input would otherwise be lost. #}
+{# Header of a draft. Saved automatically on every change: the htmx response never replaces the
+   form or its fields (the user may already be typing in the next one); it only updates the
+   status, the per-field error spans, the totals and - when the shipping method changed - the
+   shipping amount, all out of band. The button stays as fallback without JavaScript. #}
+{% macro err(name) %}<span id="header-err-{{ name }}" class="error" role="alert">{{ errors.get(name, "") }}</span>{% endmacro %}
 <form id="invoice-header" method="post" action="/rechnungen/{{ invoice.id }}/kopf"
       hx-post="/rechnungen/{{ invoice.id }}/kopf" hx-trigger="change"
-      hx-target="this" hx-swap="outerHTML">
+      hx-swap="none" hx-sync="this:queue all">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label>Kunde
     <select name="customer_id" id="header-customer_id">
@@ -12,15 +14,15 @@
       <option value="{{ c.id }}" {% if header.customer_id == c.id|string %}selected{% endif %}>{{ c.name }}{% if c.company %} ({{ c.company }}){% endif %}</option>
       {% endfor %}
     </select>
-    {% if errors.get("customer_id") %}<span class="error" role="alert">{{ errors["customer_id"] }}</span>{% endif %}
+    {{ err("customer_id") }}
   </label>
   <label>Lieferdatum (leer = Rechnungsdatum)
     <input type="date" name="delivery_date" id="header-delivery_date" value="{{ header.delivery_date }}">
-    {% if errors.get("delivery_date") %}<span class="error" role="alert">{{ errors["delivery_date"] }}</span>{% endif %}
+    {{ err("delivery_date") }}
   </label>
   <label>Zahlungsziel (Tage)
     <input type="text" name="payment_days" id="header-payment_days" inputmode="numeric" value="{{ header.payment_days }}">
-    {% if errors.get("payment_days") %}<span class="error" role="alert">{{ errors["payment_days"] }}</span>{% endif %}
+    {{ err("payment_days") }}
   </label>
   <label>Versandart
     <select name="shipping_method_id" id="header-shipping_method_id">
@@ -29,15 +31,12 @@
       <option value="{{ s.id }}" {% if header.shipping_method_id == s.id|string %}selected{% endif %}>{{ s.name }} ({{ format_eur(s.price) }})</option>
       {% endfor %}
     </select>
-    {% if errors.get("shipping_method_id") %}<span class="error" role="alert">{{ errors["shipping_method_id"] }}</span>{% endif %}
+    {{ err("shipping_method_id") }}
   </label>
   <label>Versandkosten (€)
-    <input type="text" name="shipping_amount" id="header-shipping_amount" inputmode="decimal" value="{{ header.shipping_amount }}">
-    {% if errors.get("shipping_amount") %}<span class="error" role="alert">{{ errors["shipping_amount"] }}</span>{% endif %}
+    {% include "partials/invoice_header_amount.html" %}
+    {{ err("shipping_amount") }}
   </label>
   <button type="submit" class="primary">Kopfdaten speichern</button>
-  {% if header_saved %}<span class="hint" role="status">Gespeichert.</span>{% endif %}
-  {% set header_errors = ["customer_id", "delivery_date", "payment_days", "shipping_method_id", "shipping_amount"]|select("in", errors)|list %}
-  {% if header_errors %}<span class="error" role="alert">Nicht gespeichert – bitte die markierten Felder prüfen.</span>{% endif %}
+  {% include "partials/invoice_header_status.html" %}
 </form>
-{% if oob %}{% include "partials/invoice_totals.html" %}{% endif %}

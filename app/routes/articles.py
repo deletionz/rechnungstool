@@ -35,6 +35,9 @@ router = APIRouter()
 _int = parse_int
 _dec = parse_amount
 MSG_NO_FILAMENT = "Noch kein Filament angelegt – bitte zuerst unter Einstellungen → Filamente eines anlegen."
+MSG_BAMBUDDY_DOWN = ("Bambuddy ist gerade nicht erreichbar – bitte ein lokales Filament wählen "
+                     "oder später erneut versuchen.")  # fmt: skip
+MSG_BAMBUDDY_OFF = "Bambuddy ist nicht eingerichtet – bitte ein lokales Filament wählen."
 OVERRIDES = (("wear", "Verschleiß"), ("profit", "Gewinn"), ("discount", "Rabatt"))
 STR_FIELDS = (
     "kind", "name", "unit", "fixed_price", "grams", "print_minutes", "labor_minutes",
@@ -143,6 +146,12 @@ def _parse(
     if price is None and "filament" not in errors:  # a print article cannot be priced without
         if not sel and default_local_filament(db) is None:
             errors["filament"] = MSG_NO_FILAMENT
+        elif source == "bambuddy" and client is None:
+            errors["filament"] = MSG_BAMBUDDY_OFF
+        elif source == "bambuddy" and client.last_error is not None:
+            errors["filament"] = MSG_BAMBUDDY_DOWN
+        elif source == "bambuddy":
+            errors["filament"] = "Dieses Filament gibt es in Bambuddy nicht (mehr)."
         else:
             errors["filament"] = "Bitte ein Filament aus der Liste wählen."
     if "filament" in errors:

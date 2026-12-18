@@ -118,7 +118,7 @@ def create_draft(db: Session, now: datetime) -> Invoice:
         payment_days=get_settings(db).payment_days,
         shipping_method_id=shipping.id if shipping else None,
         shipping_name=shipping.name if shipping else "",
-        shipping_amount=shipping.price if shipping else _ZERO,
+        shipping_amount=_cent(shipping.price) if shipping else _ZERO,
         created_at=now,
     )
     db.add(invoice)
@@ -144,7 +144,7 @@ def set_shipping(
     elif method.id != invoice.shipping_method_id:
         invoice.shipping_method_id = method.id
         invoice.shipping_name = method.name
-        invoice.shipping_amount = method.price
+        invoice.shipping_amount = _cent(method.price)  # old data may hold more places
         # The form always prefills the old amount: only a different value is a deliberate override.
         if amount is not None and amount != old_amount:
             invoice.shipping_amount = amount
@@ -314,7 +314,7 @@ def draft_totals(db: Session, invoice: Invoice, client: "BambuddyClient | None")
     ).all()
     priced = [_price_line(db, line, client) for line in lines]
     sum_lines = sum((x.line_total or _ZERO for x in priced), _ZERO)
-    shipping = invoice.shipping_amount or _ZERO
+    shipping = _cent(invoice.shipping_amount or _ZERO)  # whole cents, like the lines
     return DraftTotals(
         lines=priced,
         shipping=shipping,
@@ -460,6 +460,7 @@ def finalize_invoice(
                 snapshot = {"params": params_to_dict(params), "result": result_to_dict(result)}
             snapshot["accessories"] = _bom_snapshot(db, line)
             line.calc_snapshot = snapshot
+        invoice.shipping_amount = totals.shipping  # frozen as counted in the total
         invoice.total = totals.total
         settings = get_settings(db)
         logo_source = _current_logo(data_dir, settings, number)

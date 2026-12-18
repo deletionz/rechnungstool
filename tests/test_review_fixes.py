@@ -249,41 +249,70 @@ def test_pdf_template_without_iban_has_no_empty_label():
 HX = {"HX-Request": "true"}
 
 
-def test_header_autosave_returns_partial(auth_client, make_draft):
+def _oob(text: str, element_id: str) -> bool:
+    """`element_id` is in the answer as an out-of-band swap."""
+    import re
+
+    return re.search(rf'<[^>]*id="{element_id}"[^>]*hx-swap-oob="true"', text) is not None
+
+
+def test_header_autosave_answers_out_of_band_only(auth_client, make_draft):
     iid = make_draft()
     cid = _customer_id()
     r = auth_client.post(f"/rechnungen/{iid}/kopf", headers=HX,
                          data={"customer_id": str(cid), "payment_days": "14", "shipping_amount": "3,50"})
-    assert r.status_code == 200
-    assert 'id="invoice-header"' in r.text and "<html" not in r.text
-    assert 'id="totals"' in r.text and "hx-swap-oob" in r.text
-    assert "3,50 €" in r.text and "Gespeichert" in r.text
+    assert r.status_code == 200 and "<html" not in r.text
+    assert 'id="invoice-header"' not in r.text and "<form" not in r.text  # the form is never replaced
+    assert _oob(r.text, "totals") and "3,50 €" in r.text
+    assert _oob(r.text, "header-status") and "Gespeichert" in r.text
+    assert _oob(r.text, "header-err-payment_days")  # clears errors of an earlier attempt
+    assert 'id="header-shipping_amount"' not in r.text  # method unchanged: the field is left alone
     with SessionLocal() as db:
         inv = db.get(Invoice, iid)
         assert (inv.customer_id, inv.shipping_amount) == (cid, D("3.50"))
+
+
+def test_header_autosave_error_is_shown_out_of_band(auth_client, make_draft):
+    iid = make_draft()
     bad = auth_client.post(f"/rechnungen/{iid}/kopf", headers=HX,
-                           data={"customer_id": str(cid), "payment_days": "x", "shipping_amount": ""})
-    assert bad.status_code == 422 and 'id="invoice-header"' in bad.text and "ganze Tage" in bad.text
+                           data={"payment_days": "x", "shipping_amount": ""})
+    assert bad.status_code == 422 and "<form" not in bad.text
+    assert _oob(bad.text, "header-err-payment_days") and "ganze Tage" in bad.text
+    assert _oob(bad.text, "header-status") and "Nicht gespeichert" in bad.text
+    assert "Gespeichert." not in bad.text
 
 
-def test_header_autosave_refreshes_shipping_amount_of_new_method(auth_client, make_draft):
+def test_header_autosave_sends_shipping_amount_only_when_method_changed(auth_client, make_draft):
     with SessionLocal() as db:
         method = ShippingMethod(name="Brief", price=D("1.80"))
         db.add(method)
         db.commit()
         mid = method.id
     iid = make_draft()
-    r = auth_client.post(f"/rechnungen/{iid}/kopf", headers=HX,
-                         data={"payment_days": "14", "shipping_method_id": str(mid), "shipping_amount": "0"})
+    data = {"payment_days": "14", "shipping_method_id": str(mid), "shipping_amount": "0"}
+    r = auth_client.post(f"/rechnungen/{iid}/kopf", headers=HX, data=data)
     assert r.status_code == 200
-    assert 'name="shipping_amount"' in r.text and 'value="1,8"' in r.text
+    assert _oob(r.text, "header-shipping_amount") and 'value="1,8"' in r.text
+    data["shipping_amount"] = "1,80"
+    again = auth_client.post(f"/rechnungen/{iid}/kopf", headers=HX, data={**data, "payment_days": "20"})
+    assert again.status_code == 200 and 'id="header-shipping_amount"' not in again.text
 
 
 def test_header_form_posts_via_htmx_on_change(auth_client, make_draft):
     iid = make_draft()
     page = auth_client.get(f"/rechnungen/{iid}").text
     assert f'hx-post="/rechnungen/{iid}/kopf"' in page and 'hx-trigger="change"' in page
+    assert 'hx-swap="none"' in page and 'hx-sync="this:queue all"' in page
+    assert 'id="header-status"' in page and 'id="header-err-customer_id"' in page
     assert "Kopfdaten speichern" in page  # the no-JS fallback stays
+
+
+def test_header_without_htmx_still_redirects_or_shows_page(auth_client, make_draft):
+    iid = make_draft()
+    ok = auth_client.post(f"/rechnungen/{iid}/kopf", data={"payment_days": "14"}, follow_redirects=False)
+    assert ok.status_code == 303
+    bad = auth_client.post(f"/rechnungen/{iid}/kopf", data={"payment_days": "x"})
+    assert bad.status_code == 422 and 'id="invoice-header"' in bad.text and "ganze Tage" in bad.text
 
 
 def test_adding_a_line_keeps_the_autosaved_customer(auth_client, make_draft):
@@ -520,3 +549,50 @@ def test_dockerfile_hygiene():
     assert "\\n#" not in text
     assert "tzdata" in text
     assert "XDG_CACHE_HOME=/tmp/.cache" in text
+
+
+# ---- re-review: legacy shipping prices and the Bambuddy filament message -------------------
+
+
+def test_legacy_shipping_price_is_rounded_to_cents(db, tmp_path):
+    method = ShippingMethod(name="Alt", price=D("4.905"), is_default=True)  # stored before #2
+    db.add(method)
+    db.commit()
+    from app.invoices import create_draft, set_shipping
+
+    draft = create_draft(db, NOW)
+    assert draft.shipping_amount == D("4.91")
+    other = _draft(db, shipping=D("0"))
+    set_shipping(db, other, None, None)  # _draft picked the default method already
+    set_shipping(db, other, method, None)
+    assert other.shipping_amount == D("4.91")
+    inv = _draft(db, shipping=D("4.905"))  # an amount stored unrounded before the fix
+    totals = draft_totals(db, inv, None)
+    assert totals.shipping == D("4.91")
+    result = _finalize(db, inv, tmp_path)
+    lines = db.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == inv.id)).all()
+    assert result.shipping_amount == D("4.91")
+    assert result.total == sum(x.line_total for x in lines) + D("4.91") == totals.total
+
+
+def test_bambuddy_filament_while_bambuddy_down_says_so(configured, mock):
+    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
+    with SessionLocal() as db:
+        db.add(LocalFilament(name="PLA", price_per_kg=D("20"), is_default=True))
+        db.commit()
+    r = configured.post("/artikel", data={**PRINT_FORM, "filament": "bambuddy:7"})
+    assert r.status_code == 422
+    assert "Bambuddy ist gerade nicht erreichbar" in r.text and "lokales Filament" in r.text
+
+
+def test_bambuddy_filament_without_bambuddy_says_so(auth_client):
+    with SessionLocal() as db:
+        db.add(LocalFilament(name="PLA", price_per_kg=D("20"), is_default=True))
+        db.commit()
+    r = auth_client.post("/artikel", data={**PRINT_FORM, "filament": "bambuddy:7"})
+    assert r.status_code == 422 and "Bambuddy ist nicht eingerichtet" in r.text
+
+
+def test_bambuddy_filament_gone_from_catalog_says_so(configured, catalog):
+    r = configured.post("/artikel", data={**PRINT_FORM, "filament": "bambuddy:999"})
+    assert r.status_code == 422 and "in Bambuddy nicht (mehr)" in r.text
