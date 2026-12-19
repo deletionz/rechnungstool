@@ -64,6 +64,13 @@ Gewählt: **A** (Entscheidung des Planers; der Nutzer hat die Technik überlasse
 - **Handy (< 768 px):** Seitenleiste klappt zu Menü-Button in einer Kopfleiste; Tabellen werden zu Karten (eine Karte pro Zeile); Eingaben in voller Breite; Tippziele ≥ 44 px; keine horizontale Scrollleiste.
 - **Verboten:** violette Verläufe, Glas/Blur, Neon-Schatten.
 
+**Nachtrag: Farbwelt Bambuddy (Nutzerwunsch nach Runde 2, ersetzt die Stil-C-Farben oben)**
+- Dunkel (Hauptdesign): Hintergrund `#181c20`, Seitenleiste/innere Flächen `#1e2328`, Karten `#262c32`, Linien/Zweitbuttons `#363e46`, Eingabe-Rand `#434c56`, Text `#f0f4f8`, gedämpft `#9aa5b1` (5,6:1 auf Karte).
+- Akzente: Bambu-Grün `#00ae42` (Marke, aktive Navigation, Füllstand), Buttons Blau `#2f6fdb` (Bambuddy-Blau `#3b82f6` abgedunkelt: Weiß 4,75:1), Links `#60a5fa`, Rot `#f87171` (Text) / `#dc2626` (Fläche), Bernstein `#facc15`.
+- Chips/Pillen: Statusfarbe als Text auf ca. 12–20 % getönter Fläche (offen = Blau, überfällig = Rot, bezahlt = Grün, knapp/Preise weichen ab = Bernstein, Entwurf/lokal/storniert = neutral, storniert durchgestrichen); alle Paare ≥ 4,5:1.
+- Hell: Hintergrund `#f4f6f8`, Flächen `#ffffff`, Linien `#d6dce2`, Text `#1a1f24`, gedämpft `#5b6670`; Grün `#00752c`, Blau `#1d4ed8`, Rot `#b91c1c`, Bernstein `#854d0e` (für AA abgedunkelt), Buttons `#2f6fdb`.
+- Formen: Eingaben/Buttons 7 px Radius, Karten 11 px, Pillen rund; Abschnittslabels in Karten klein, gesperrt, Großbuchstaben, mit dünner Linie; innere Felder (Kennzahlen, Positionen, Vorschau) als dunklere Fläche. Weiterhin Systemschrift, keine Verläufe, kein Glas, Schatten nur neutral schwarz.
+
 ### 5.2 Filament-Lager (Nutzer)
 - Neuer Reiter **Filament** ersetzt die lokale Filamentliste in den Einstellungen.
 - **Mit Bambuddy:** Quelle ist das **Spuleninventar** (`/inventory/spools`, inkl. archivierter Spulen für Preise). Der Filament-Katalog von Bambuddy wird nicht mehr verwendet.
