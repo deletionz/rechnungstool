@@ -152,12 +152,14 @@ def match_filament(
     same = [o for o in options if o.selectable and wanted in o.material.casefold()]
     color = (filament_color or "").strip().casefold()
     if color:
-        hex_color = _hex(color)
-        for option in same:
+        for option in same:  # pass 1: exact color name, across all options
             if option.color.strip().casefold() == color:
                 return option
-            if hex_color is not None and hex_color in (_hex(option.rgba), _hex(option.color)):
-                return option
+        hex_color = _hex(color)
+        if hex_color is not None:  # pass 2: hex against rgba / a hex color name
+            for option in same:
+                if hex_color in (_hex(option.rgba), _hex(option.color)):
+                    return option
     return same[0] if len(same) == 1 else None
 
 

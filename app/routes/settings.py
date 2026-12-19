@@ -19,8 +19,8 @@ from app.bambuddy import (
 )
 from app.backup import list_backups
 from app.db import get_db
-from app.models import LocalFilament, ShippingMethod, User
-from app.numbers import CENT, MSG_CENTS, has_cents_only, parse_decimal
+from app.models import ShippingMethod, User
+from app.numbers import CENT, MSG_CENTS, has_cents_only, parse_decimal, parse_int
 from app.pricing import RoundingMode
 from app.settings_service import get_settings, mask_iban
 from app.templating import render
@@ -87,6 +87,7 @@ def _display_values(s) -> dict[str, str]:
     values["iban"] = format_iban(s.iban)
     values["rounding_mode"] = s.rounding_mode
     values["payment_days"] = str(s.payment_days)
+    values["filament_low_grams"] = str(s.filament_low_grams)
     values["bambuddy_url"] = s.bambuddy_url
     return values
 
@@ -118,7 +119,6 @@ def _page(
         backup_size=_human_size,
         has_logo=bool(s.logo_filename),
         logo_version=s.logo_filename or "",
-        filaments=db.scalars(select(LocalFilament).order_by(LocalFilament.id)).all(),
         shipping_methods=db.scalars(select(ShippingMethod).order_by(ShippingMethod.id)).all(),
         rounding_modes=[
             (RoundingMode.NINETY_NINE.value, "auf x,99 €"),
@@ -292,6 +292,7 @@ def update_calc(
     discount: str = Form(""),
     rounding_mode: str = Form(""),
     payment_days: str = Form(""),
+    filament_low_grams: str = Form(""),
 ) -> Response:
     raw = {
         "machine_cost": machine_cost, "depreciation_years": depreciation_years,
@@ -299,7 +300,10 @@ def update_calc(
         "hourly_rate": hourly_rate, "consumables": consumables, "wear": wear,
         "profit": profit, "discount": discount,
     }  # fmt: skip
-    values = {**raw, "rounding_mode": rounding_mode, "payment_days": payment_days}
+    values = {
+        **raw, "rounding_mode": rounding_mode, "payment_days": payment_days,
+        "filament_low_grams": filament_low_grams,
+    }
     errors: dict[str, str] = {}
     parsed: dict[str, Decimal] = {}
     for field, is_percent, rule in CALC_FIELDS:
@@ -322,9 +326,13 @@ def update_calc(
         days = int(days_number)
     except ValueError:
         errors["payment_days"] = "Bitte eine ganze Zahl (0 oder größer) angeben."
+    low_grams = parse_int(filament_low_grams, maximum=1_000_000)
+    if low_grams is None:
+        errors["filament_low_grams"] = "Bitte eine ganze Zahl in Gramm (0 oder größer) angeben."
     if errors:
         return _page(request, db, user, 422, values, errors)
     s = get_settings(db)
+    s.filament_low_grams = low_grams
     for field, number in parsed.items():
         setattr(s, field, number)
     s.rounding_mode = rounding_mode
@@ -333,7 +341,7 @@ def update_calc(
     return _saved("kalkulation")
 
 
-# ---- list sections (local filaments, shipping methods) ----------------------------------
+# ---- list sections (shipping methods) ----------------------------------
 
 
 def _parse_item(
@@ -396,56 +404,6 @@ def _edit_item(request, db, user, model, section, item_id, name, price_raw, is_d
         item.is_default = False
     db.commit()
     return _saved(section)
-
-
-@router.post("/einstellungen/filamente")
-def add_filament(
-    request: Request,
-    user: User = Depends(require_user),
-    db: Session = Depends(get_db),
-    name: str = Form(""),
-    price_per_kg: str = Form(""),
-    is_default: str = Form(""),
-) -> Response:
-    return _add_item(
-        request, db, user, LocalFilament, "filamente", name, price_per_kg, bool(is_default),
-        "price_per_kg", ("fil_name", "fil_price"),
-    )  # fmt: skip
-
-
-@router.post("/einstellungen/filamente/{item_id}")
-def edit_filament(
-    item_id: int,
-    request: Request,
-    user: User = Depends(require_user),
-    db: Session = Depends(get_db),
-    name: str = Form(""),
-    price_per_kg: str = Form(""),
-    is_default: str = Form(""),
-) -> Response:
-    return _edit_item(
-        request, db, user, LocalFilament, "filamente", item_id, name, price_per_kg,
-        bool(is_default), "price_per_kg",
-    )  # fmt: skip
-
-
-@router.post("/einstellungen/filamente/{item_id}/standard")
-def default_filament(
-    item_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)
-) -> Response:
-    _get_item(db, LocalFilament, item_id)
-    _make_default(db, LocalFilament, item_id)
-    db.commit()
-    return _saved("filamente")
-
-
-@router.post("/einstellungen/filamente/{item_id}/loeschen")
-def delete_filament(
-    item_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)
-) -> Response:
-    db.delete(_get_item(db, LocalFilament, item_id))
-    db.commit()
-    return _saved("filamente")
 
 
 @router.post("/einstellungen/versand")

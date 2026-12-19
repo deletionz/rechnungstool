@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Filament-Sorte löschen – Rechnungstool{% endblock %}
+{% block content %}
+<h1>Filament-Sorte löschen</h1>
+<section class="card narrow">
+  {% set label %}{{ [sort.brand, sort.material, sort.subtype, sort.color] | select | join(" ") }}{% endset %}
+  {% if reason %}
+  <p class="error" role="alert"><strong>{{ label }}</strong> kann nicht gelöscht werden. {{ reason }}</p>
+  <a href="/filament">Zurück</a>
+  {% else %}
+  <p>Wirklich löschen: <strong>{{ label }}</strong>?</p>
+  <p class="hint">Bereits erstellte Rechnungen bleiben unverändert.</p>
+  <form method="post" action="/filament/{{ sort.id }}/loeschen">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary">Endgültig löschen</button>
+    <a href="/filament">Abbrechen</a>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

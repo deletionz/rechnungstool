@@ -12,21 +12,6 @@
 {% endfor %}
 {% endmacro %}
 
-<section class="card" id="filamente">
-  <h2>Filamente (lokal)</h2>
-  <p class="hint">Preis je kg. Werden genutzt, wenn Bambuddy nicht verbunden ist.</p>
-  {{ saved_note("filamente") }}
-  {{ section_error("_filamente") }}
-  {{ item_rows(filaments, "/einstellungen/filamente", "price_per_kg", "price_per_kg") }}
-  <form method="post" action="/einstellungen/filamente" class="item-row">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="text" name="name" value="{{ values.get('fil_name', '') }}" placeholder="Name, z. B. PLA schwarz" aria-label="Name" required>
-    <input type="text" name="price_per_kg" value="{{ values.get('fil_price', '') }}" placeholder="€ je kg" inputmode="decimal" aria-label="Preis je kg (€)" required>
-    <label class="inline"><input type="checkbox" name="is_default"> Standard</label>
-    <button type="submit" class="primary">Hinzufügen</button>
-  </form>
-</section>
-
 <section class="card" id="versand">
   <h2>Versandarten</h2>
   {{ saved_note("versand") }}

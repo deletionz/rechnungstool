@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from app.db import SessionLocal
-from app.models import AppSettings, LocalFilament, ShippingMethod
+from app.models import AppSettings, ShippingMethod
 from app.settings_service import calc_params_from_settings, default_shipping, mask_iban
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -21,6 +21,7 @@ CALC_OK = {
     "discount": "0",
     "rounding_mode": "99",
     "payment_days": "14",
+    "filament_low_grams": "250",
 }
 
 
@@ -213,46 +214,8 @@ def test_shipping_invalid_input_shows_error(auth_client):
         assert db.query(ShippingMethod).count() == 0
 
 
-def test_only_one_default_local_filament(auth_client):
-    for name, price in (("PLA schwarz", "19,90"), ("PETG weiß", "24,00")):
-        r = auth_client.post(
-            "/einstellungen/filamente",
-            data={"name": name, "price_per_kg": price, "is_default": "on"},
-        )
-        assert r.status_code in (200, 303)
-    with SessionLocal() as db:
-        fil = db.query(LocalFilament).order_by(LocalFilament.id).all()
-        assert [f.is_default for f in fil] == [False, True]
-        assert fil[0].price_per_kg == Decimal("19.90")
-        first_id = fil[0].id
-    # editing the first one with is_default moves the flag
-    r = auth_client.post(
-        f"/einstellungen/filamente/{first_id}",
-        data={"name": "PLA schwarz", "price_per_kg": "21", "is_default": "on"},
-    )
-    assert r.status_code in (200, 303)
-    with SessionLocal() as db:
-        fil = db.query(LocalFilament).order_by(LocalFilament.id).all()
-        assert [f.is_default for f in fil] == [True, False]
-        assert fil[0].price_per_kg == Decimal("21")
-
-
-def test_filament_invalid_and_delete(auth_client):
-    r = auth_client.post("/einstellungen/filamente", data={"name": "PLA", "price_per_kg": "x"})
-    assert r.status_code in (200, 422)
-    assert 'class="error"' in r.text
-    auth_client.post("/einstellungen/filamente", data={"name": "PLA", "price_per_kg": "20"})
-    with SessionLocal() as db:
-        fid = db.query(LocalFilament).one().id
-    r = auth_client.post(f"/einstellungen/filamente/{fid}/loeschen")
-    assert r.status_code in (200, 303)
-    with SessionLocal() as db:
-        assert db.query(LocalFilament).count() == 0
-
-
 def test_unknown_item_id_is_404_not_500(auth_client):
     assert auth_client.post("/einstellungen/versand/999/loeschen").status_code == 404
-    assert auth_client.post("/einstellungen/filamente/999/standard").status_code == 404
 
 
 def _logo(client, name, content, ctype="application/octet-stream"):
@@ -308,3 +271,12 @@ def test_logo_rejects_wrong_type_and_size(auth_client, config):
 
 def test_logo_requires_login(client):
     assert client.get("/settings/logo", follow_redirects=False).status_code in (303, 307)
+
+
+def test_filament_low_threshold_saved_and_validated(auth_client):
+    assert _post_calc(auth_client, filament_low_grams="400").status_code in (200, 303)
+    assert _settings().filament_low_grams == 400
+    for bad in ("", "-1", "1,5", "abc"):
+        r = _post_calc(auth_client, filament_low_grams=bad)
+        assert r.status_code == 422 and 'role="alert"' in r.text, bad
+    assert _settings().filament_low_grams == 400

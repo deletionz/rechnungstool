@@ -3,7 +3,7 @@
 <label>Filament-Sorte
   <select name="filament">
     {% if not filaments %}<option value="">Keine Filament-Sorte vorhanden</option>
-    {% elif not selected_filament %}<option value="" selected>– bitte wählen –</option>{% endif %}
+    {% elif not (filaments | selectattr("value", "equalto", selected_filament) | list) %}<option value="" selected>– bitte wählen –</option>{% endif %}
     {% for group in ("Gespeichert", "Bambuddy", "Lokal") %}
     {% set items = filaments | selectattr("group", "equalto", group) | list %}
     {% if items %}

@@ -24,7 +24,7 @@ from app.models import (
     Customer,
     Invoice,
     InvoiceLine,
-    LocalFilament,
+    FilamentSort,
     NumberCounter,
     ShippingMethod,
 )
@@ -157,13 +157,13 @@ def test_shipping_method_price_has_cents_but_filament_and_accessory_may_have_mor
     assert r.status_code == 422 and "Nachkommastellen" in r.text
     assert auth_client.post("/einstellungen/versand", data={"name": "Paket", "price": "4,90"},
                             follow_redirects=False).status_code == 303
-    assert auth_client.post("/einstellungen/filamente", data={"name": "PLA", "price_per_kg": "19,999"},
+    assert auth_client.post("/filament/neu", data={"material": "PLA", "price_per_kg": "19,999"},
                             follow_redirects=False).status_code == 303
     assert auth_client.post("/zubehoer", data={"name": "Magnet", "unit_cost": "0,083", "min_stock": "0",
                                                "stock": "0"}, follow_redirects=False).status_code == 303
     with SessionLocal() as db:
         assert db.scalars(select(ShippingMethod.price)).one() == D("4.90")
-        assert db.scalars(select(LocalFilament.price_per_kg)).one() == D("19.999")
+        assert db.scalars(select(FilamentSort.price_per_kg)).one() == D("19.999")
         assert db.scalars(select(Accessory.unit_cost)).one() == D("0.083")
 
 

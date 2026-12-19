@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "partials/settings_fields.html" import field with context %}
+{% block title %}{{ "Filament-Sorte bearbeiten" if sort else "Neue Filament-Sorte" }} – Rechnungstool{% endblock %}
+{% block content %}
+<h1>{{ "Filament-Sorte bearbeiten" if sort else "Neue Filament-Sorte" }}</h1>
+<section class="card">
+  <form method="post" action="{{ '/filament/' ~ sort.id if sort else '/filament/neu' }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ field("brand", "Hersteller (optional)") }}
+    {{ field("material", "Material", required=true) }}
+    {{ field("subtype", "Subtyp (optional)") }}
+    {{ field("color", "Farbe (optional)") }}
+    {{ field("price_per_kg", "Preis je kg", inputmode="decimal", required=true, suffix="€") }}
+    {{ field("remaining_g", "Restmenge (optional, leer = unbekannt)", inputmode="numeric", suffix="g") }}
+    {% if sort %}<p class="hint">Hersteller, Material, Subtyp und Farbe bilden die Kennung der Sorte. Artikel, die diese Sorte nutzen, folgen einer Änderung automatisch.</p>{% endif %}
+    <button type="submit" class="primary">Speichern</button>
+    <a href="/filament">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}

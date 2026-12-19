@@ -24,6 +24,7 @@ from app.routes import auth as auth_routes
 from app.routes import bambuddy as bambuddy_routes
 from app.routes import customers as customer_routes
 from app.routes import dashboard as dashboard_routes
+from app.routes import filament as filament_routes
 from app.routes import invoices as invoice_routes
 from app.routes import settings as settings_routes
 from app.routes import setup as setup_routes
@@ -136,6 +137,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(settings_routes.router)
     app.include_router(customer_routes.router)
     app.include_router(accessory_routes.router)
+    app.include_router(filament_routes.router)
     app.include_router(article_routes.router)
     app.include_router(invoice_routes.router)
     app.include_router(bambuddy_routes.router)

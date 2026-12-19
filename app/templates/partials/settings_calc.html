@@ -22,6 +22,7 @@
       </select>
       {% if errors.get("rounding_mode") %}<span class="error" role="alert">{{ errors["rounding_mode"] }}</span>{% endif %}
     </label>
+    {{ field("filament_low_grams", "Filament knapp ab", inputmode="numeric", required=true, suffix="g") }}
     {{ field("payment_days", "Zahlungsziel", inputmode="numeric", required=true, suffix="Tage") }}
     <button type="submit" class="primary">Kalkulation speichern</button>
   </form>

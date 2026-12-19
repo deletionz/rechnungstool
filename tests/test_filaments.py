@@ -183,3 +183,32 @@ def test_refresh_sorts_does_not_sync_while_the_session_holds_the_write_lock(clie
         assert refresh_sorts(db, bb) is None  # no wait for our own lock, no request
         assert route.call_count == 0
         db.rollback()
+
+
+def test_match_filament_prefers_exact_color_name_over_earlier_hex_match():
+    """Two passes: an exact color-name hit anywhere beats a hex/rgba hit on an earlier option."""
+    hex_first = _opt("PLA", "Grau", rgba="FFFFFFFF")  # rgba equals the wanted hex
+    named = _opt("PLA", "#ffffff")
+    assert match_filament([hex_first, named], "PLA", "#FFFFFF") is named
+    assert match_filament([named, hex_first], "PLA", "#FFFFFF") is named
+    assert match_filament([hex_first], "PLA", "#FFFFFF") is hex_first  # hex still works alone
+
+
+def _render_select(filaments, selected):
+    from app.templating import templates
+
+    return templates.get_template("partials/filament_select.html").render(
+        filaments=filaments, selected_filament=selected, errors={}, filament_note=None,
+        format_eur=lambda v: str(v),
+    )
+
+
+def test_select_shows_placeholder_when_selection_matches_no_option():
+    opts = [_opt("PLA", "Weiß"), _opt("PETG", "Grau")]
+    for selected in ("", "sort:verschwunden|pla||x", "local:7"):
+        html = _render_select(opts, selected)
+        assert '<option value="" selected>– bitte wählen –</option>' in html, selected
+    # a matching selection keeps its option selected and shows no placeholder
+    html = _render_select(opts, opts[1].value)
+    assert "bitte wählen" not in html
+    assert f'value="{opts[1].value}" selected' in html
