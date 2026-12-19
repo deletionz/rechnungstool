@@ -149,6 +149,9 @@ def bank_errors(values: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]
     _collect(errors, clean, "iban", check_iban, values.get("iban", ""))
     if (values.get("bic") or "").strip():
         _collect(errors, clean, "bic", check_bic, values["bic"])
+    for field, label in (("bank_holder", "den Kontoinhaber"), ("bank_name", "den Banknamen")):
+        if (values.get(field) or "").strip():
+            _collect(errors, clean, field, check_text, values[field], label)
     return clean, errors
 
 
@@ -179,10 +182,20 @@ _COMPANY_KEYS = (
 def company_problems(s) -> list[str]:
     """Messages for missing or invalid company data (needed on every invoice)."""
     _, errors = company_errors({k: getattr(s, k, "") or "" for k in _COMPANY_KEYS})
-    errors.pop("owner_name", None)  # not printed on the invoice's mandatory block
+    errors.pop("owner_name", None)  # optional on the invoice; checked below when it is set
     problems = list(errors.values())
     _, bank = bank_errors({"iban": s.iban or "", "bic": s.bic or ""})
     problems.extend(bank.values())
+    # Printed in the footer when non-empty (empty is skipped by the template): no placeholders.
+    for field, label in (
+        ("owner_name", "Inhaber"), ("bank_holder", "Kontoinhaber"), ("bank_name", "Bankname"),
+    ):
+        value = getattr(s, field, "") or ""
+        if value and not any(ch.isalnum() for ch in value):
+            problems.append(
+                f"Bitte {label} richtig angeben (mindestens ein Buchstabe oder eine Ziffer) "
+                "oder das Feld leer lassen."
+            )
     return problems
 
 

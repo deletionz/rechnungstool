@@ -7,6 +7,7 @@ from app.invoices import InvoiceError, cancel_invoice
 from app.models import AppSettings, Customer, Invoice, NumberCounter
 from app.settings_service import get_settings
 from app.validation import (
+    bank_errors,
     check_bic,
     check_email,
     check_iban,
@@ -127,6 +128,33 @@ def test_company_problems_ok_and_bad():
     assert len(bad) == 4
     assert company_problems(_good_settings(tax_number="", vat_id=""))
     assert company_problems(_good_settings(email="kaputt"))
+
+
+@pytest.mark.parametrize("field", ["owner_name", "bank_holder", "bank_name"])
+def test_company_problems_flags_printed_placeholders(field):
+    assert company_problems(_good_settings(**{field: ""})) == []  # empty is not printed
+    assert company_problems(_good_settings(**{field: "Muster"})) == []
+    for bad in (".", "-", " . "):
+        assert len(company_problems(_good_settings(**{field: bad}))) == 1
+
+
+@pytest.mark.parametrize("field", ["owner_name", "bank_holder", "bank_name"])
+def test_finalize_blocked_by_dot_in_printed_field(db, tmp_path, field):
+    setattr(db.get(AppSettings, 1), field, ".")
+    db.commit()
+    inv = _draft(db)
+    with pytest.raises(InvoiceError, match="Firmendaten unvollständig"):
+        _finalize(db, inv, tmp_path)
+    db.expire_all()
+    assert db.get(Invoice, inv.id).status == "draft"
+    assert db.get(NumberCounter, 2026) is None
+
+
+def test_bank_errors_rejects_dot_holder_and_name():
+    _, errors = bank_errors({"iban": VALID_IBAN, "bic": "", "bank_holder": ".", "bank_name": "-"})
+    assert set(errors) == {"bank_holder", "bank_name"}
+    _, errors = bank_errors({"iban": VALID_IBAN, "bic": "", "bank_holder": "", "bank_name": ""})
+    assert errors == {}
 
 
 def test_customer_problems():

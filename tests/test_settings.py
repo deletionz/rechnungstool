@@ -141,6 +141,15 @@ def test_bank_update(auth_client):
     assert _settings().iban == "AT611904300234573201"  # stored compact
 
 
+def test_bank_update_rejects_placeholder_holder_and_name(auth_client):
+    r = auth_client.post(
+        "/einstellungen/bank",
+        data={"bank_holder": ".", "iban": "AT61 1904 3002 3457 3201", "bic": "", "bank_name": "-"},
+    )
+    assert r.status_code == 422
+    assert _settings().bank_holder != "."
+
+
 def test_iban_masked_in_settings_page(auth_client):
     full = "DE89 3704 0044 0532 0130 00"
     html = auth_client.get("/einstellungen").text
