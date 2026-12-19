@@ -235,6 +235,7 @@ def update_bambuddy(
     if key:  # an empty field keeps the saved key
         s.bambuddy_api_key = key
     s.filament_synced_at = None  # the next page that prices syncs the spools of this connection
+    s.filament_sync_note = None  # a reason from the old connection no longer applies
     db.commit()
     reset_runtime_state()
     return _saved("bambuddy")
@@ -244,7 +245,9 @@ def update_bambuddy(
 def remove_bambuddy_key(
     user: User = Depends(require_user), db: Session = Depends(get_db)
 ) -> Response:
-    get_settings(db).bambuddy_api_key = ""
+    s = get_settings(db)
+    s.bambuddy_api_key = ""
+    s.filament_sync_note = None
     db.commit()
     reset_runtime_state()
     return _saved("bambuddy")

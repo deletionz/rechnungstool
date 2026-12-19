@@ -117,7 +117,7 @@ def filament_list(
     low_ids = {r.id for r in low_sorts(db, settings.filament_low_grams)}
     return render_results(
         request, "pages/filament.html", "partials/filament_results.html", user=user, rows=rows,
-        q=q, any_sorts=bool(all_rows), has_client=client is not None, note=note or settings.filament_sync_note,
+        q=q, any_sorts=bool(all_rows), has_client=client is not None, note=(note or settings.filament_sync_note) if client is not None else None,
         bambuddy_keys=bambuddy_keys, low_ids=low_ids,
         synced_at=_stamp(settings.filament_synced_at), low_grams=settings.filament_low_grams,
         dot=_dot, price=_price,

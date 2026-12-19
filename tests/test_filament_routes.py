@@ -231,3 +231,27 @@ def test_settings_has_low_threshold_and_no_local_filament_list(auth_client):
     assert "Filamente (lokal)" not in r.text
     assert auth_client.post("/einstellungen/filamente", data={"name": "x", "price_per_kg": "1"}
                             ).status_code in (404, 405)  # fmt: skip
+
+
+def test_changing_bambuddy_connection_clears_stale_sync_note(configured, mock):
+    with SessionLocal() as db:
+        get_settings(db).filament_sync_note = "Alter Grund XYZ"
+        db.commit()
+    r = configured.post("/einstellungen/bambuddy",
+                        data={"bambuddy_url": "http://bambuddy2.test:8000", "bambuddy_api_key": ""})
+    assert r.status_code in (200, 303)
+    with SessionLocal() as db:
+        assert get_settings(db).filament_sync_note is None
+
+
+def test_removing_key_clears_note_and_page_hides_stored_note_without_client(configured):
+    with SessionLocal() as db:
+        get_settings(db).filament_sync_note = "Alter Grund XYZ"
+        db.commit()
+    r = configured.post("/einstellungen/bambuddy/key-entfernen")
+    assert r.status_code in (200, 303)
+    with SessionLocal() as db:
+        assert get_settings(db).filament_sync_note is None
+        get_settings(db).filament_sync_note = "Alter Grund XYZ"  # stored note, but no client
+        db.commit()
+    assert "Alter Grund XYZ" not in configured.get("/filament").text
