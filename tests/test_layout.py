@@ -217,8 +217,50 @@ def test_css_has_no_forbidden_effects():
 def test_css_uses_the_chosen_palette():
     css = (STATIC / "app.css").read_text(encoding="utf-8").lower()
     for color in ("#131821", "#18202b", "#1a2230", "#26303d", "#1f2733", "#dfe5ee", "#a9b4c3",
-                  "#3f7fb5", "#8fc1e8", "#9fd1b0", "#eda4a4", "#f6f7f9", "#ffffff", "#1b2430"):
+                  "#8fc1e8", "#9fd1b0", "#eda4a4", "#f6f7f9", "#ffffff", "#1b2430"):
         assert color in css, color
     assert "prefers-color-scheme: dark" in css
     assert '[data-theme="dark"]' in css and '[data-theme="light"]' in css
     assert "tabular-nums" in css and "@media (max-width: 767" in css
+
+
+def _block(css: str, start: str) -> str:
+    i = css.index(start)
+    return css[css.index("{", i) + 1: css.index("}", i)]
+
+
+def _tokens(block: str) -> list[str]:
+    return [line.split("/*")[0].strip() for line in block.splitlines() if line.strip().startswith("--")]
+
+
+def test_button_colour_meets_aa_in_every_palette():
+    css = (STATIC / "app.css").read_text(encoding="utf-8").lower()
+    blocks = [_block(css, ":root {"), _block(css, ':root[data-theme="dark"] {'),
+              _block(css, ':root:not([data-theme="light"]) {')]
+    for block in blocks:
+        assert "--btn: #3b78ab;" in _tokens(block)
+    assert "--btn: #3f7fb5" not in css
+
+
+def test_dark_palette_blocks_are_identical():
+    """[data-theme="dark"] and the prefers-color-scheme copy must never drift apart."""
+    css = (STATIC / "app.css").read_text(encoding="utf-8").lower()
+    explicit = _tokens(_block(css, ':root[data-theme="dark"] {'))
+    system = _tokens(_block(css, ':root:not([data-theme="light"]) {'))
+    assert explicit == system and len(explicit) > 20
+
+
+def test_tap_targets_of_theme_switch_and_link_buttons():
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    assert "min-height: 44px" in _block(css, ".theme-switch button {")
+    assert "min-height: 44px" in _block(css, ".link-button {")
+
+
+def test_field_macro_links_hint_and_error():
+    from app.templating import templates
+
+    m = templates.env.get_template("macros.html").module
+    html = str(m.field("iban", "IBAN", value="DE", error="Ungültig", hint="Mit Leerzeichen"))
+    assert 'aria-describedby="f-iban-hint f-iban-error"' in html
+    assert 'id="f-iban-hint"' in html and 'id="f-iban-error"' in html
+    assert "aria-describedby" not in str(m.field("name", "Name"))

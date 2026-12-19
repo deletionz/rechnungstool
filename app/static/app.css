@@ -13,7 +13,7 @@
   --input-line: #b9c2ce;
   --text: #1b2430;
   --muted: #566170;
-  --btn: #3f7fb5;
+  --btn: #3b78ab;  /* #3f7fb5 darkened a touch: white text 4.7:1 (AA) */
   --btn-hover: #356c9b;
   --btn-text: #ffffff;
   --link: #275f8f;
@@ -33,7 +33,9 @@
   --sidebar-w: 232px;
 }
 
-/* Dark palette (user-chosen, verbatim) */
+/* Dark palette (user-chosen). KEEP IN SYNC with the prefers-color-scheme copy below
+   (a plain CSS rule cannot be shared between a selector and a media query;
+   tests/test_layout.py checks that both blocks are identical). */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #131821;
@@ -46,7 +48,7 @@
   --input-line: #3a4657;
   --text: #dfe5ee;
   --muted: #a9b4c3;
-  --btn: #3f7fb5;
+  --btn: #3b78ab;  /* #3f7fb5 darkened a touch: white text 4.7:1 (AA) */
   --btn-hover: #4a8bc2;
   --btn-text: #ffffff;
   --link: #8fc1e8;
@@ -62,6 +64,7 @@
   --info: #8fc1e8;
 }
 
+/* "system" + OS dark: same tokens as [data-theme="dark"] above (kept identical by a test) */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
@@ -75,7 +78,7 @@
     --input-line: #3a4657;
     --text: #dfe5ee;
     --muted: #a9b4c3;
-    --btn: #3f7fb5;
+    --btn: #3b78ab;  /* #3f7fb5 darkened a touch: white text 4.7:1 (AA) */
     --btn-hover: #4a8bc2;
     --btn-text: #ffffff;
     --link: #8fc1e8;
@@ -186,7 +189,7 @@ p { margin: 0 0 .75rem; }
   flex: 1;
   display: grid;
   place-items: center;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0;
   margin: 0;
   border: 0;
@@ -464,7 +467,7 @@ button.danger, .button.danger, a.button.danger { color: var(--danger); border-co
 button.primary.danger { background: var(--danger); border-color: var(--danger); color: var(--surface); }
 button:disabled { opacity: .55; cursor: not-allowed; }
 form > button.primary, form > button.secondary, fieldset + button { margin-top: 1rem; }
-.link-button { background: none; border: 0; padding: 0; min-height: 0; color: var(--link); text-decoration: underline; font-weight: 400; }
+.link-button { background: none; border: 0; padding: 0 .25rem; min-height: 44px; color: var(--link); text-decoration: underline; font-weight: 400; }
 .link-button:hover { background: none; }
 
 @media (max-width: 767.98px) {
