@@ -1,0 +1,25 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "rechnungstool-dev",
+      "runtimeExecutable": ".venv/Scripts/python",
+      "runtimeArgs": ["-m", "uvicorn", "app.main:app_factory", "--factory", "--port", "8765"],
+      "env": {
+        "DATA_DIR": "C:/Users/shisu/AppData/Local/Temp/claude/s/191130945273/scratchpad/demo-data",
+        "RECHNUNGSTOOL_DISABLE_SCHEDULER": "1"
+      },
+      "port": 8765
+    },
+    {
+      "name": "rechnungstool-einrichtung",
+      "runtimeExecutable": ".venv/Scripts/python",
+      "runtimeArgs": ["-m", "uvicorn", "app.main:app_factory", "--factory", "--port", "8766"],
+      "env": {
+        "DATA_DIR": "C:/Users/shisu/AppData/Local/Temp/claude/s/191130945273/scratchpad/fresh-data",
+        "RECHNUNGSTOOL_DISABLE_SCHEDULER": "1"
+      },
+      "port": 8766
+    }
+  ]
+}

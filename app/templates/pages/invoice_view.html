@@ -35,6 +35,7 @@
 </section>
 <section class="card">
   <h2>Aktionen</h2>
+  <div class="action-stack">
   {% if invoice.pdf_filename %}
   <div class="actions">
     <a class="button" href="/rechnungen/{{ invoice.id }}/pdf" target="_blank" rel="noopener">PDF ansehen</a>
@@ -56,7 +57,7 @@
   </form>
   {% endif %}
   {% if can_cancel %}
-  <p><a class="button danger" href="/rechnungen/{{ invoice.id }}/stornieren">Stornieren</a></p>
+  <p class="action-row"><a class="button danger" href="/rechnungen/{{ invoice.id }}/stornieren">Stornieren</a></p>
   {% endif %}
   {% if invoice.kind == "invoice" %}
   <form method="post" action="/rechnungen/{{ invoice.id }}/kopieren">
@@ -64,6 +65,7 @@
     <button type="submit" class="secondary">Als Entwurf kopieren</button>
   </form>
   {% endif %}
+  </div>
 </section>
 <section class="card">
   <h2>Positionen</h2>

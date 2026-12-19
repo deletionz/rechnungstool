@@ -1047,3 +1047,12 @@ def test_import_buttons_guard_against_double_submit(configured, mock, spools, ma
                  configured.get(f"/bambuddy/import/102?rechnung={iid}").text):
         forms = [f for f in page.split("<form")[1:] if 'method="post"' in f and "/logout" not in f]
         assert forms and all("data-submit-once" in f for f in forms)
+
+
+def test_import_pages_mark_the_right_sidebar_section(auth_client, make_draft):
+    iid = make_draft()
+    for url, section in ((f"/bambuddy/archive?rechnung={iid}", "/rechnungen"),
+                         ("/bambuddy/archive?rechnung=neu", "/rechnungen"),
+                         ("/bambuddy/archive", "/artikel")):
+        page = auth_client.get(url).text
+        assert f'href="{section}" aria-current="page"' in page, url

@@ -108,6 +108,11 @@ def _ref(invoice: Invoice | None) -> str:
     return NEW if invoice.id is None else str(invoice.id)
 
 
+def _nav(invoice: Invoice | None) -> str:
+    """Sidebar section: the import for an invoice belongs to "Rechnungen", else to "Artikel"."""
+    return "rechnungen" if invoice is not None else "artikel"
+
+
 def _add_line(request: Request, db: Session, invoice: Invoice, article: Article, qty: int) -> Invoice:
     """Add the line; an unsaved draft is created first and committed together with it."""
     if invoice.id is None:
@@ -152,8 +157,8 @@ def _archive_error_page(
         status = 502
     return render(
         request, "pages/bambuddy_archive.html", status, user=user, tiles=[], error=message,
-        more=None, invoice=invoice, invoice_ref=_ref(invoice), not_configured=client is None,
-        first_page=True,
+        more=None, invoice=invoice, invoice_ref=_ref(invoice), nav_active=_nav(invoice),
+        not_configured=client is None, first_page=True,
     )  # fmt: skip
 
 
@@ -211,7 +216,8 @@ def archive_page(
     )
     return render(
         request, template, user=user, tiles=tiles, error=error, more=more, invoice=invoice,
-        invoice_ref=_ref(invoice), not_configured=client is None, first_page=start == 0,
+        invoice_ref=_ref(invoice), nav_active=_nav(invoice), not_configured=client is None,
+        first_page=start == 0,
     )  # fmt: skip
 
 
@@ -359,7 +365,7 @@ def _import_page(
     return render(
         request, "pages/bambuddy_import.html", status_code, user=user, archive_id=archive.id,
         has_hash=bool(archive.content_hash), invoice=invoice,
-        invoice_ref=_ref(invoice),
+        invoice_ref=_ref(invoice), nav_active=_nav(invoice),
         values={k: v for k, v in raw.items() if isinstance(v, str)}, errors=errors or {},
         filaments=filaments, filament_note=note, selected_filament=raw["filament"],
         rounding_enabled=raw.get("rounding_enabled", True), articles=articles,

@@ -26,7 +26,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="field tile-qty"><span class="field-label">Menge</span>
       <input type="text" name="quantity" inputmode="numeric" value="1" size="3"></label>
-    <button type="submit" class="primary">Zur Rechnung</button>
+    <button type="submit" class="primary" aria-label="{{ t.name }} zur Rechnung hinzufügen">Hinzufügen</button>
   </form>
   {% else %}
   <a class="button primary" href="/bambuddy/import/{{ t.id }}">Als Produkt übernehmen</a>
