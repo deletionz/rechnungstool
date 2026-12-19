@@ -60,7 +60,7 @@ def setup_payload() -> dict[str, str]:
         "email": "erika@example.com",
         "phone": "",
         "bank_holder": "Erika Mustermann",
-        "iban": "DE00 0000 0000 0000 0000 00",
+        "iban": "DE89 3704 0044 0532 0130 00",
         "bic": "",
         "bank_name": "Musterbank",
         "start_seq": "1",
@@ -82,7 +82,13 @@ def file_db(tmp_path):
     run_migrations(db_path)
     engine = init_engine(db_path)
     with SessionLocal() as s:
-        s.add(AppSettings(id=1, iban="DE00 0000 0000 0000 0000 00"))  # finalizing needs an IBAN
+        s.add(  # finalizing needs valid company data (invented values)
+            AppSettings(
+                id=1, company_name="Muster 3D-Druck", owner_name="Erika Mustermann",
+                street="Musterstraße 1", zip_code="12345", city="Musterstadt",
+                tax_number="12/345/67890", iban="DE89370400440532013000",
+            )
+        )
         s.commit()
     yield db_path
     engine.dispose()

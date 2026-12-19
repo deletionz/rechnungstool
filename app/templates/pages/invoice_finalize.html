@@ -4,6 +4,7 @@
 <h1>Rechnung finalisieren</h1>
 <section class="card narrow">
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if error and "Firmendaten unvollständig" in error %}<p><a href="/einstellungen">Zu den Einstellungen</a></p>{% endif %}
   {% if bambuddy_note %}<p class="hint" role="status">{{ bambuddy_note }}</p>{% endif %}
   <dl class="calc">
     <dt>Kunde</dt><dd>{{ customer.name if customer else "– kein Kunde gewählt –" }}</dd>

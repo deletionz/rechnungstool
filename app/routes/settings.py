@@ -25,16 +25,13 @@ from app.numbers import CENT, MSG_CENTS, has_cents_only, parse_decimal
 from app.pricing import RoundingMode
 from app.settings_service import get_settings, mask_iban
 from app.templating import render
+from app.validation import bank_errors, company_errors, format_iban
 
 router = APIRouter()
 
 COMPANY_FIELDS = (
     "company_name", "owner_name", "street", "zip_code", "city", "tax_number", "vat_id",
     "email", "phone",
-)  # fmt: skip
-COMPANY_REQUIRED = (
-    ("company_name", "Firmenname"), ("owner_name", "Inhaber"), ("street", "Straße"),
-    ("zip_code", "PLZ"), ("city", "Ort"),
 )  # fmt: skip
 BANK_FIELDS = ("bank_holder", "iban", "bic", "bank_name")
 
@@ -88,6 +85,7 @@ def _display_values(s) -> dict[str, str]:
     for field, is_percent, _ in CALC_FIELDS:
         number: Decimal = getattr(s, field)
         values[field] = _plain(number * 100 if is_percent else number)
+    values["iban"] = format_iban(s.iban)
     values["rounding_mode"] = s.rounding_mode
     values["payment_days"] = str(s.payment_days)
     values["bambuddy_url"] = s.bambuddy_url
@@ -163,12 +161,7 @@ def update_company(
         "email": email, "phone": phone,
     }  # fmt: skip
     values = {k: v.strip() for k, v in submitted.items()}
-    errors: dict[str, str] = {}
-    for field, label in COMPANY_REQUIRED:
-        if not values[field]:
-            errors[field] = f"Bitte {label} angeben."
-    if not values["tax_number"] and not values["vat_id"]:
-        errors["tax_number"] = "Bitte Steuernummer oder USt-IdNr. angeben."
+    values, errors = company_errors(values)
     if errors:
         return _page(request, db, user, 422, values, errors)
     s = get_settings(db)
@@ -188,9 +181,16 @@ def update_bank(
     bic: str = Form(""),
     bank_name: str = Form(""),
 ) -> Response:
+    values = {
+        "bank_holder": bank_holder.strip(), "iban": iban.strip(), "bic": bic.strip(),
+        "bank_name": bank_name.strip(),
+    }  # fmt: skip
+    values, errors = bank_errors(values)
+    if errors:
+        return _page(request, db, user, 422, values, errors)
     s = get_settings(db)
-    s.bank_holder, s.iban = bank_holder.strip(), iban.strip()
-    s.bic, s.bank_name = bic.strip(), bank_name.strip()
+    s.bank_holder, s.iban = values["bank_holder"], values["iban"]
+    s.bic, s.bank_name = values["bic"], values["bank_name"]
     db.commit()
     return _saved("bank")
 

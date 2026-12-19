@@ -1,5 +1,3 @@
-import re
-
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import func, or_, select
@@ -9,12 +7,11 @@ from app.auth import require_user
 from app.db import get_db
 from app.models import Customer, User
 from app.templating import render
+from app.validation import customer_errors, customer_problems
 
 router = APIRouter()
 
 FIELDS = ("company", "name", "street", "zip_code", "city", "country", "email", "phone")
-REQUIRED = (("name", "Name"), ("street", "Straße"), ("zip_code", "PLZ"), ("city", "Ort"))
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _get_customer(db: Session, customer_id: int) -> Customer:
@@ -28,14 +25,9 @@ def _clean(raw: dict[str, str]) -> dict[str, str]:
     return {k: (raw.get(k) or "").strip() for k in FIELDS}
 
 
-def _validate(values: dict[str, str]) -> dict[str, str]:
-    errors: dict[str, str] = {}
-    for field, label in REQUIRED:
-        if not values[field]:
-            errors[field] = f"Bitte {label} angeben."
-    if values["email"] and not EMAIL_RE.match(values["email"]):
-        errors["email"] = "Bitte eine gültige E-Mail-Adresse angeben."
-    return errors
+def _validate(values: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+    """(normalized values, field -> message)."""
+    return customer_errors(values)
 
 
 def _form_page(
@@ -86,7 +78,11 @@ def customer_list(
             )
         )
     customers = db.scalars(query).all()
-    return render(request, "pages/customers.html", user=user, customers=customers, q=q.strip())
+    flagged = {c.id for c in customers if customer_problems(c)}
+    return render(
+        request, "pages/customers.html", user=user, customers=customers, q=q.strip(),
+        flagged=flagged,
+    )  # fmt: skip
 
 
 @router.get("/kunden/neu")
@@ -109,7 +105,7 @@ def customer_create(
     phone: str = Form(""),
 ) -> Response:
     values = _clean(locals())
-    errors = _validate(values)
+    values, errors = _validate(values)
     if errors:
         return _form_page(request, user, values, errors, None, 422)
     customer = Customer()
@@ -147,7 +143,7 @@ def customer_update(
 ) -> Response:
     customer = _get_customer(db, customer_id)
     values = _clean(locals())
-    errors = _validate(values)
+    values, errors = _validate(values)
     if errors:
         return _form_page(request, user, values, errors, customer, 422)
     _apply(customer, values)

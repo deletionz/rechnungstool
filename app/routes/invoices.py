@@ -56,6 +56,7 @@ from app.numbers import (
     plain,
 )
 from app.templating import render
+from app.validation import customer_problems
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -156,8 +157,10 @@ def _page(
     shipping = db.scalars(select(ShippingMethod).order_by(ShippingMethod.id)).all()
     totals = draft_totals(db, invoice, client)
     commit_fallbacks(db)
+    chosen = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
     return render(
         request, "pages/invoice_edit.html", status_code,
+        customer_hint=customer_problems(chosen) if chosen else [],
         user=user, invoice=invoice, totals=totals, errors=errors or {},
         header=header if header is not None else _header_values(invoice),
         add_values=add_values or {}, articles=articles, customers=customers,

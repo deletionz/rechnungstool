@@ -39,6 +39,7 @@ from app.pricing import CalcParams, PriceResult, params_to_dict, profit_eur, res
 from app.settings_service import default_shipping, get_settings
 from app.snapshot import build_company_snapshot, build_customer_snapshot
 from app.stock import book_invoice
+from app.validation import company_problems
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +82,6 @@ class PriceChanged(InvoiceError):
         self.confirmed, self.current = confirmed, current
 
 
-MSG_NO_IBAN = "Bitte zuerst die Bankverbindung (IBAN) in den Einstellungen hinterlegen."
 
 
 class DraftLine(NamedTuple):
@@ -418,7 +418,12 @@ def finalize_invoice(
     data_dir = Path(data_dir)
     now = now or local_now()
     catalog = load_catalog_for_lock(client)  # network (if any) before the write lock
-    get_settings(db)  # make sure the settings row exists (would commit on its own otherwise)
+    problems = company_problems(get_settings(db))  # also makes sure the settings row exists
+    if problems:  # refused before the lock: no number is used
+        raise InvoiceError(
+            "Firmendaten unvollständig: " + " ".join(problems)
+            + " – bitte in den Einstellungen korrigieren."
+        )
     written: list[Path] = []
     try:
         db.flush()
@@ -432,8 +437,6 @@ def finalize_invoice(
         customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
         if customer is None:
             raise InvoiceError("Bitte zuerst einen Kunden auswählen.")
-        if not (get_settings(db).iban or "").strip():
-            raise InvoiceError(MSG_NO_IBAN)
         totals = draft_totals(db, invoice, catalog)
         if not totals.lines:
             raise InvoiceError("Bitte mindestens eine Position anlegen.")

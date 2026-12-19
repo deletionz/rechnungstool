@@ -13,6 +13,7 @@ from app.models import AppSettings, User
 from app.numbers import parse_decimal
 from app.settings_service import get_settings
 from app.templating import render
+from app.validation import bank_errors, company_errors
 
 router = APIRouter()
 
@@ -91,17 +92,10 @@ def setup_submit(
         errors["password"] = f"Das Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen lang sein."
     elif password != password2:
         errors["password2"] = "Die Passwörter stimmen nicht überein."
-    for field, label in (
-        ("company_name", "Firmenname"),
-        ("owner_name", "Inhaber"),
-        ("street", "Straße"),
-        ("zip_code", "PLZ"),
-        ("city", "Ort"),
-    ):
-        if not values[field]:
-            errors[field] = f"Bitte {label} angeben."
-    if not values["tax_number"] and not values["vat_id"]:
-        errors["tax_number"] = "Bitte Steuernummer oder USt-IdNr. angeben."
+    values, company_errs = company_errors(values)
+    errors.update(company_errs)
+    values, bank_errs = bank_errors(values)
+    errors.update(bank_errs)
 
     seq: int | None = None
     try:

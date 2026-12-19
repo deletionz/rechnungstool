@@ -19,6 +19,7 @@
       <a href="/kunden/{{ c.id }}"><strong>{{ c.company or c.name }}</strong></a>
       {% if c.company %}<span>{{ c.name }}</span>{% endif %}
       <span class="hint">{{ c.zip_code }} {{ c.city }}</span>
+      {% if c.id in flagged %}<span class="hint" role="status">Angaben prüfen</span>{% endif %}
       <a href="/kunden/{{ c.id }}/loeschen">Löschen</a>
     </li>
     {% endfor %}

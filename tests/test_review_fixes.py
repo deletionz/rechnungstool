@@ -218,7 +218,8 @@ def test_finalize_route_shows_iban_message(auth_client, make_draft):
     with SessionLocal() as db:
         add_free_line(db, db.get(Invoice, iid), "Einrichtung", "pauschal", 1, D("10"))
     r = auth_client.post(f"/rechnungen/{iid}/finalisieren", data={"expected_total": "10.00"})
-    assert r.status_code == 422 and "Bankverbindung (IBAN)" in r.text
+    assert r.status_code == 422 and "Firmendaten unvollständig" in r.text
+    assert "IBAN" in r.text and "/einstellungen" in r.text
 
 
 def test_storno_works_without_iban(db, tmp_path):

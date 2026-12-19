@@ -132,19 +132,19 @@ def test_company_update_keeps_tax_rule(auth_client):
 def test_bank_update(auth_client):
     r = auth_client.post(
         "/einstellungen/bank",
-        data={"bank_holder": "E. Mustermann", "iban": "DE02 1234 5678 9012 3456 78",
+        data={"bank_holder": "E. Mustermann", "iban": "AT61 1904 3002 3457 3201",
               "bic": "MUSTDEXX", "bank_name": "Musterbank"},
     )  # fmt: skip
     assert r.status_code in (200, 303)
     assert _settings().bank_holder == "E. Mustermann"
-    assert _settings().iban == "DE02 1234 5678 9012 3456 78"
+    assert _settings().iban == "AT611904300234573201"  # stored compact
 
 
 def test_iban_masked_in_settings_page(auth_client):
-    full = "DE00 0000 0000 0000 0000 00"
+    full = "DE89 3704 0044 0532 0130 00"
     html = auth_client.get("/einstellungen").text
     masked = mask_iban(full)
-    assert masked == "DE00 **** **** **** **00 00"
+    assert masked == "DE89 **** **** **** **30 00"
     assert masked in html
     # the full IBAN only shows up as the edit field's value
     assert html.count(full) == 1
