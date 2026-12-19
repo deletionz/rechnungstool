@@ -7,7 +7,7 @@
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="/login">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    {{ m.field("username", "Benutzername", value=username or "", autocomplete="username", required=true) }}
+    {{ m.field("username", "Benutzername", value=username or "", autocomplete="username", required=true, autofocus=true) }}
     {{ m.field("password", "Passwort", type="password", autocomplete="current-password", required=true) }}
     <button type="submit" class="primary wide">Anmelden</button>
   </form>

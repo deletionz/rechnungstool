@@ -6,7 +6,7 @@
   <li class="hit">
     <span class="hit-text"><strong>{{ a.name }}</strong>
       <span class="hint">{% if a.kind == "print" %}Druckprodukt{% else %}Festpreis{% if a.fixed_price is not none %} · {{ format_eur(a.fixed_price) }}{% endif %}{% endif %} · {{ a.unit }}</span></span>
-    <form method="post" action="{{ add_url }}">
+    <form method="post" action="{{ add_url }}" data-submit-once>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="article_id" value="{{ a.id }}">
       <input type="hidden" name="quantity" value="1">

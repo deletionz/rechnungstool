@@ -7,6 +7,10 @@ lands on `/bambuddy/import/{archive_id}` to create a new product (or assign the 
 existing one). Only the archive id travels between the steps: name, grams, print time, filament
 type and hash are fetched from Bambuddy (`GET /archives/{id}`) again on every step, never taken
 from form fields or query strings.
+
+`rechnung=neu` stands for the unsaved "Neue Rechnung" page: there is no draft yet. It is created
+together with the imported line (`/rechnungen/neu/bambuddy/{archive_id}`, import form, assign),
+so leaving the flow halfway never leaves an empty draft behind.
 """
 
 import logging
@@ -31,9 +35,10 @@ from app.bambuddy import (
     get_bambuddy_client,
     thumbnail_cache_dir,
 )
+from app.clock import local_now
 from app.db import get_db
 from app.filaments import FilamentOption, list_filaments, match_filament
-from app.invoices import add_line_from_article
+from app.invoices import add_line_from_article, create_draft, new_draft
 from app.models import Article, Invoice, User
 from app.numbers import UNITS, format_decimal, format_eur, parse_int, plain
 from app.routes.articles import STR_FIELDS, _apply, _parse, _save_bom, article_form
@@ -45,6 +50,7 @@ log = logging.getLogger(__name__)
 
 ArchiveId = Annotated[int, PathParam(ge=1, le=2_147_483_647)]
 PAGE_SIZE = 24
+NEW = "neu"  # `rechnung` value of the unsaved "Neue Rechnung" page
 MAX_OFFSET = 100_000
 
 PLACEHOLDER_SVG = (
@@ -79,15 +85,35 @@ def _quantity(raw: str | None) -> int | None:
     return qty if qty is not None and qty >= 1 else None
 
 
-def _optional_invoice(db: Session, raw: str | None) -> Invoice | None:
-    """The draft named by `rechnung` (empty = none). 422 for junk, 404/409 via `_get_draft`."""
+def _optional_invoice(request: Request, db: Session, raw: str | None) -> Invoice | None:
+    """The draft named by `rechnung` (empty = none). 422 for junk, 404/409 via `_get_draft`.
+
+    `neu` gives an unsaved draft (`new_draft`, id None): see `_add_line`.
+    """
     text = (raw or "").strip()
     if not text:
         return None
+    if text == NEW:
+        return new_draft(db, local_now(request.app.state.config.tz))
     invoice_id = parse_int(text, maximum=2_147_483_647)
     if not invoice_id:
         raise HTTPException(status_code=422, detail="Ungültige Rechnung")
     return _get_draft(db, invoice_id)
+
+
+def _ref(invoice: Invoice | None) -> str:
+    """How the invoice is named in URLs and the `rechnung` field: its id, `neu` if unsaved."""
+    if invoice is None:
+        return ""
+    return NEW if invoice.id is None else str(invoice.id)
+
+
+def _add_line(request: Request, db: Session, invoice: Invoice, article: Article, qty: int) -> Invoice:
+    """Add the line; an unsaved draft is created first and committed together with it."""
+    if invoice.id is None:
+        invoice = create_draft(db, local_now(request.app.state.config.tz), commit=False)
+    add_line_from_article(db, invoice, article, qty)  # commits
+    return invoice
 
 
 def _with_hash(db: Session, content_hash: str, *, other_than: int | None = None) -> Article | None:
@@ -126,7 +152,8 @@ def _archive_error_page(
         status = 502
     return render(
         request, "pages/bambuddy_archive.html", status, user=user, tiles=[], error=message,
-        more=None, invoice=invoice, not_configured=client is None, first_page=True,
+        more=None, invoice=invoice, invoice_ref=_ref(invoice), not_configured=client is None,
+        first_page=True,
     )  # fmt: skip
 
 
@@ -162,7 +189,7 @@ def archive_page(
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     """Archive tiles; htmx requests get only the tiles (for "mehr laden"), others the full page."""
-    invoice = _optional_invoice(db, rechnung)
+    invoice = _optional_invoice(request, db, rechnung)
     start = parse_int(offset, maximum=MAX_OFFSET) or 0
     tiles: list[dict] = []
     error = None
@@ -175,7 +202,7 @@ def archive_page(
             error = str(exc)
     more = None
     if len(tiles) == PAGE_SIZE:
-        query = {"rechnung": invoice.id} if invoice else {}
+        query = {"rechnung": _ref(invoice)} if invoice else {}
         more = urlencode({**query, "offset": start + PAGE_SIZE})
     template = (
         "partials/bambuddy_archives.html"
@@ -184,7 +211,7 @@ def archive_page(
     )
     return render(
         request, template, user=user, tiles=tiles, error=error, more=more, invoice=invoice,
-        not_configured=client is None, first_page=start == 0,
+        invoice_ref=_ref(invoice), not_configured=client is None, first_page=start == 0,
     )  # fmt: skip
 
 
@@ -250,6 +277,39 @@ def thumbnail(
 # ---- import -------------------------------------------------------------------------------
 
 
+def _import_into(
+    request: Request, user: User, db: Session, client: BambuddyClient | None, invoice: Invoice,
+    archive_id: int, quantity: str,
+) -> Response:  # fmt: skip
+    """A tile's "Zur Rechnung hinzufügen": a known product gets its line, else the import form."""
+    qty = parse_int(quantity)
+    if qty is None or qty < 1:
+        raise HTTPException(status_code=422, detail=MSG_QUANTITY)
+    archive, problem = _load_archive(request, user, client, archive_id, invoice)
+    if problem is not None:
+        return problem
+    article = _with_hash(db, archive.content_hash) if archive.content_hash else None
+    if article is not None and article.kind == "print":
+        invoice = _add_line(request, db, invoice, article, qty)
+        return _after_import(invoice, article, archive)
+    query = {"rechnung": _ref(invoice), **({"menge": qty} if qty != 1 else {})}
+    return RedirectResponse(f"/bambuddy/import/{archive_id}?{urlencode(query)}", status_code=303)
+
+
+@router.post("/rechnungen/neu/bambuddy/{archive_id}")
+def add_archive_to_new_invoice(
+    archive_id: ArchiveId,
+    request: Request,
+    quantity: str = Form("1"),
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:
+    """Import from the unsaved page: the draft is only created together with its line."""
+    invoice = new_draft(db, local_now(request.app.state.config.tz))
+    return _import_into(request, user, db, client, invoice, archive_id, quantity)
+
+
 @router.post("/rechnungen/{invoice_id}/bambuddy/{archive_id}")
 def add_archive_to_invoice(
     invoice_id: Id,
@@ -261,18 +321,7 @@ def add_archive_to_invoice(
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     invoice = _get_draft(db, invoice_id)
-    qty = parse_int(quantity)
-    if qty is None or qty < 1:
-        raise HTTPException(status_code=422, detail="Bitte eine ganze Menge ab 1 angeben.")
-    archive, problem = _load_archive(request, user, client, archive_id, invoice)
-    if problem is not None:
-        return problem
-    article = _with_hash(db, archive.content_hash) if archive.content_hash else None
-    if article is not None and article.kind == "print":
-        add_line_from_article(db, invoice, article, qty)
-        return _after_import(invoice, article, archive)
-    query = {"rechnung": invoice.id, **({"menge": qty} if qty != 1 else {})}
-    return RedirectResponse(f"/bambuddy/import/{archive_id}?{urlencode(query)}", status_code=303)
+    return _import_into(request, user, db, client, invoice, archive_id, quantity)
 
 
 def _raw_from_archive(db: Session, client: BambuddyClient | None, archive: ArchiveItem) -> dict:
@@ -310,6 +359,7 @@ def _import_page(
     return render(
         request, "pages/bambuddy_import.html", status_code, user=user, archive_id=archive.id,
         has_hash=bool(archive.content_hash), invoice=invoice,
+        invoice_ref=_ref(invoice),
         values={k: v for k, v in raw.items() if isinstance(v, str)}, errors=errors or {},
         filaments=filaments, filament_note=note, selected_filament=raw["filament"],
         rounding_enabled=raw.get("rounding_enabled", True), articles=articles,
@@ -335,7 +385,7 @@ def import_page(
     db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
-    invoice = _optional_invoice(db, request.query_params.get("rechnung"))
+    invoice = _optional_invoice(request, db, request.query_params.get("rechnung"))
     archive, problem = _load_archive(request, user, client, archive_id, invoice)
     if problem is not None:
         return problem
@@ -357,7 +407,7 @@ def import_new(
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     """Create the product (with the archive's hash) and, with an invoice, its first line."""
-    invoice = _optional_invoice(db, rechnung)
+    invoice = _optional_invoice(request, db, rechnung)
     archive, problem = _load_archive(request, user, client, archive_id, invoice)
     if problem is not None:
         return problem
@@ -382,7 +432,7 @@ def import_new(
     _save_bom(db, article, parsed)
     db.commit()
     if invoice is not None:
-        add_line_from_article(db, invoice, article, qty)
+        invoice = _add_line(request, db, invoice, article, qty)
         return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
     return RedirectResponse("/artikel", status_code=303)
 
@@ -399,7 +449,7 @@ def import_assign(
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     """Link the archive to an existing product by storing its hash there."""
-    invoice = _optional_invoice(db, rechnung)
+    invoice = _optional_invoice(request, db, rechnung)
     archive, problem = _load_archive(request, user, client, archive_id, invoice)
     if problem is not None:
         return problem
@@ -423,7 +473,7 @@ def import_assign(
     article.content_hash = archive.content_hash
     db.commit()
     if invoice is not None:
-        add_line_from_article(db, invoice, article, qty)
+        invoice = _add_line(request, db, invoice, article, qty)
     return _after_import(invoice, article, archive)
 
 

@@ -58,14 +58,14 @@
 
 {#- Labelled input with error message (replaces the older per-page field macros). -#}
 {% macro field(name, label, type="text", value="", error="", required=false, inputmode=none,
-               autocomplete="off", suffix="", hint="") -%}
+               autocomplete="off", suffix="", hint="", autofocus=false) -%}
 {%- set described = ((["f-" ~ name ~ "-hint"] if hint else []) + (["f-" ~ name ~ "-error"] if error else []))|join(" ") -%}
 <label class="field">
   <span class="field-label">{{ label }}{% if suffix %} ({{ suffix }}){% endif %}</span>
   <input type="{{ type }}" name="{{ name }}" autocomplete="{{ autocomplete }}"
          {% if inputmode %}inputmode="{{ inputmode }}"{% endif %}
          {% if type != "password" %}value="{{ value }}"{% endif %}
-         {% if required %}required{% endif %}{% if error %} aria-invalid="true"{% endif %}{% if described %} aria-describedby="{{ described }}"{% endif %}>
+         {% if required %}required{% endif %}{% if autofocus %} autofocus{% endif %}{% if error %} aria-invalid="true"{% endif %}{% if described %} aria-describedby="{{ described }}"{% endif %}>
   {% if hint %}<span class="hint" id="f-{{ name }}-hint">{{ hint }}</span>{% endif %}
   {% if error %}<span class="error" id="f-{{ name }}-error" role="alert">{{ error }}</span>{% endif %}
 </label>

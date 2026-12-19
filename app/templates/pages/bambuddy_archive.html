@@ -5,10 +5,10 @@
 {{ m.page_header("Aus Bambuddy") }}
 <p class="hint">Druckarchiv von Bambuddy. Ein Archiv wird zu einem Produkt mit Gewicht und Druckzeit;
    beim nächsten Mal wird es wiedererkannt.</p>
-<ul class="list tiles">
+<ul class="list tiles import-grid">
   {% include "partials/bambuddy_archives.html" %}
 </ul>
-<p>
-  {% if invoice %}<a class="button" href="/rechnungen/{{ invoice.id }}">Zurück zum Entwurf</a>{% else %}<a class="button" href="/artikel">Zurück zu den Artikeln</a>{% endif %}
+<p class="form-actions">
+  {% if invoice %}<a class="button" href="/rechnungen/{{ invoice_ref }}">Zurück zum Entwurf</a>{% else %}<a class="button" href="/artikel">Zurück zu den Artikeln</a>{% endif %}
 </p>
 {% endblock %}

@@ -5,7 +5,7 @@
 <div class="editor" data-editor data-view="edit">
 <div class="page-header editor-header">
   <h1>Rechnungsentwurf</h1>
-  {% if unsaved %}<p class="hint">Noch nicht gespeichert – wird angelegt, sobald du einen Kunden oder eine Position wählst.</p>{% endif %}
+  {% if unsaved %}<p class="hint">Noch nicht gespeichert – wird angelegt, sobald du einen Kunden übernimmst oder eine Position hinzufügst.</p>{% endif %}
 </div>
 
 <div class="editor-tabs" role="tablist" aria-label="Ansicht">
@@ -64,7 +64,7 @@
     {% if errors.get("article_id") %}<p class="error" role="alert">{{ errors["article_id"] }}</p>{% endif %}
     {% if errors.get("article_quantity") %}<p class="error" role="alert">{{ errors["article_quantity"] }}</p>{% endif %}
     <noscript>
-      <form method="post" action="{{ base_url }}/positionen/artikel" class="row">
+      <form method="post" action="{{ base_url }}/positionen/artikel" class="row" data-submit-once>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label>Artikel
           <select name="article_id">
@@ -76,14 +76,14 @@
         <button type="submit" class="primary">Hinzufügen</button>
       </form>
     </noscript>
-    {% if bambuddy_enabled and not unsaved %}
-    <p><a class="button" href="/bambuddy/archive?rechnung={{ invoice.id }}">Aus Bambuddy</a></p>
+    {% if bambuddy_enabled %}
+    <p><a class="button" href="/bambuddy/archive?rechnung={{ 'neu' if unsaved else invoice.id }}">Aus Bambuddy</a></p>
     {% endif %}
 
     {% set fe = errors.get("free", {}) %}
     <details{% if fe %} open{% endif %}>
       <summary>Freie Position</summary>
-      <form method="post" action="{{ base_url }}/positionen/frei" class="free-line">
+      <form method="post" action="{{ base_url }}/positionen/frei" class="free-line" data-submit-once>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label class="span-2">Beschreibung
           <input type="text" name="description" maxlength="200" value="{{ add_values.get('description', '') }}">

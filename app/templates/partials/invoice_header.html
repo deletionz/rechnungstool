@@ -2,18 +2,30 @@
    form or its fields (the user may already be typing in the next one); it only updates the
    status, the per-field error spans, the totals and - when the shipping method or customer
    changed - those fields, all out of band. The submit button is the fallback without JavaScript.
-   Unsaved page (`unsaved`): only the customer choice does something (it creates the draft);
-   the other fields show the defaults and can be changed once the draft exists. #}
+   Unsaved page (`unsaved`): a plain form; only "Übernehmen" of the customer does something (it
+   creates the draft); the other fields show the defaults and can be changed once the draft
+   exists. #}
 {% macro err(name) %}<span id="header-err-{{ name }}" class="error" role="alert">{{ errors.get(name, "") }}</span>{% endmacro %}
 {% set off = " disabled" if unsaved else "" %}
 <form id="invoice-header" class="header-grid" method="post" action="{{ '/rechnungen/neu/kunde' if unsaved else '/rechnungen/%d/kopf' % invoice.id }}"
       {%- if not unsaved %} hx-post="/rechnungen/{{ invoice.id }}/kopf" hx-trigger="change"
-      hx-swap="none" hx-sync="this:queue all"{% endif %}>
+      hx-swap="none" hx-sync="this:queue all"{% else %} data-submit-once{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if unsaved %}
+  <div class="span-2">
+    <label for="header-customer_id">Kunde</label>
+    <div class="select-apply">
+      {% include "partials/invoice_header_customer.html" %}
+      <button type="submit" class="primary">Übernehmen</button>
+    </div>
+    {{ err("customer_id") }}
+  </div>
+  {% else %}
   <label class="span-2">Kunde
     {% include "partials/invoice_header_customer.html" %}
     {{ err("customer_id") }}
   </label>
+  {% endif %}
   <label>Lieferdatum <span class="hint">(leer = Rechnungsdatum)</span>
     <input type="date" name="delivery_date" id="header-delivery_date" value="{{ header.delivery_date }}"{{ off }}>
     {{ err("delivery_date") }}
@@ -35,6 +47,6 @@
     {% include "partials/invoice_header_amount.html" %}
     {{ err("shipping_amount") }}
   </label>
-  <noscript><button type="submit" class="primary">Kopfdaten speichern</button></noscript>
+  {% if not unsaved %}<noscript><button type="submit" class="primary">Kopfdaten speichern</button></noscript>{% endif %}
   <div class="span-2">{% include "partials/invoice_header_status.html" %}</div>
 </form>

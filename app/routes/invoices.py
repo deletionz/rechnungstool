@@ -32,6 +32,7 @@ from app.invoices import (
     add_free_line,
     add_line_from_article,
     cancel_invoice,
+    _current_logo,
     copy_as_draft,
     create_draft,
     delete_draft,
@@ -367,10 +368,9 @@ def _preview(request: Request, db: Session, invoice: Invoice) -> Response:
     Prices come from the database only (no Bambuddy call; the editor page refreshed the sorts),
     exactly like finalizing computes them. Nothing is written.
     """
-    data_dir = request.app.state.config.data_dir
     settings = db.get(AppSettings, 1)  # never get_settings: it would create the row
-    logo = (settings.logo_filename if settings else None) or ""
-    logo_path = data_dir / "uploads" / logo if logo and Path(logo).name == logo else None
+    data_dir = request.app.state.config.data_dir
+    logo_path = _current_logo(data_dir, settings, "", warn=False) if settings else None
     doc = preview_document(db, invoice, None, _now(request).date())
     html = render_invoice_html(doc, logo_data_uri(logo_path))
     response = render(request, "partials/invoice_preview.html", html=html)
@@ -676,9 +676,12 @@ def invoice_header(
     invoice_id: Id, request: Request,
     customer_id: str = Form(""), delivery_date: str = Form(""), payment_days: str = Form(""),
     shipping_method_id: str = Form(""), shipping_amount: str = Form(""),
+    from_search: str = Form(""),
     user: User = Depends(require_user), db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
+    """Auto-save of the draft header. `from_search=1` = the customer came from a live-search hit
+    (only then the customer select is sent back, see `_header_partial`)."""
     invoice = _get_draft(db, invoice_id)
     header = {
         "customer_id": customer_id.strip(), "delivery_date": delivery_date.strip(),
@@ -724,7 +727,7 @@ def invoice_header(
         response = _header_partial(
             request, user, db, invoice, client, {}, _header_values(invoice), 200,
             shipping_changed=invoice.shipping_method_id != old_method_id,
-            customer_changed=invoice.customer_id != old_customer_id,
+            customer_changed=invoice.customer_id != old_customer_id and from_search == "1",
         )  # fmt: skip
         response.headers.update(SAVED_TRIGGER)
         return response
@@ -738,8 +741,10 @@ def _header_partial(
 ) -> Response:  # fmt: skip
     """Answer of the header auto-save: status, field errors and totals out of band; the shipping
     amount field only when the method changed (the only value the server sets itself), the
-    customer select and hint only when the customer was chosen from the live search. The form
-    is never replaced, so input in other fields made during the request survives."""
+    customer select, hint and cleared hit list only when `customer_changed` (the caller sets it
+    only for a new customer chosen from the live search: a choice made in the select itself
+    keeps the select and its keyboard focus). The form is never replaced, so input in other
+    fields made during the request survives."""
     totals = draft_totals(db, invoice, client)
     commit_fallbacks(db)
     return render(

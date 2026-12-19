@@ -931,3 +931,119 @@ def test_bambuddy_routes_require_login(client):
     ]:
         r = getattr(client, method)(path, follow_redirects=False)
         assert r.status_code in (303, 307, 403), (path, r.status_code)
+
+
+# ---- import grid and the unsaved new invoice (Task 9) ---------------------------------------
+
+
+def _invoice_count() -> int:
+    with SessionLocal() as db:
+        return len(db.scalars(select(Invoice)).all())
+
+
+def test_import_grid_markup(configured, mock):
+    mock.get("/api/v1/archives/").respond(json=fixture("archives.json"))
+    r = configured.get("/bambuddy/archive")
+    assert r.status_code == 200
+    assert 'class="list tiles import-grid"' in r.text
+    tiles = r.text.split('class="tile card"')[1:]
+    assert len(tiles) == 3
+    for tile in tiles:
+        # fixed 4:3 picture area; a broken picture switches to the quiet placeholder
+        assert 'class="tile-thumb"' in tile and 'class="tile-img"' in tile
+        assert "onerror=" in tile and 'class="tile-placeholder"' in tile
+        assert "Keine Vorschau" in tile
+        assert 'class="tile-title"' in tile and 'class="tile-action"' in tile
+    css = configured.get("/static/app.css").text
+    assert "repeat(auto-fill, minmax(180px, 1fr))" in css
+    assert "aspect-ratio: 4 / 3" in css and "object-fit: contain" in css
+    assert "-webkit-line-clamp: 2" in css
+
+
+def test_unsaved_invoice_shows_bambuddy_button(configured, spools):
+    r = configured.get("/rechnungen/neu")
+    assert 'href="/bambuddy/archive?rechnung=neu"' in r.text
+    assert _invoice_count() == 0
+
+
+def test_archive_page_for_unsaved_invoice(configured, mock):
+    mock.get("/api/v1/archives/").respond(json=fixture("archives.json"))
+    r = configured.get("/bambuddy/archive?rechnung=neu")
+    assert r.status_code == 200
+    assert 'action="/rechnungen/neu/bambuddy/101"' in r.text
+    assert 'href="/rechnungen/neu"' in r.text  # back to the unsaved page
+    assert _invoice_count() == 0
+
+
+def test_import_into_unsaved_invoice_creates_draft_with_line(configured, mock):
+    _mock_archives(mock)
+    aid = _article(content_hash=HASH)
+    r = configured.post("/rechnungen/neu/bambuddy/101", data={"quantity": "2"},
+                        follow_redirects=False)
+    assert r.status_code == 303
+    with SessionLocal() as db:
+        (inv,) = db.scalars(select(Invoice)).all()
+        assert inv.status == "draft" and inv.number is None
+    assert r.headers["location"] == f"/rechnungen/{inv.id}"
+    (line,) = _lines(inv.id)
+    assert line.article_id == aid and line.quantity == 2
+
+
+def test_import_into_unsaved_invoice_bad_input_creates_nothing(configured, mock):
+    _mock_archives(mock)
+    _article(content_hash=HASH)
+    assert configured.post("/rechnungen/neu/bambuddy/101", data={"quantity": "0"}).status_code == 422
+    mock.get("/api/v1/archives/102").respond(500)
+    assert configured.post("/rechnungen/neu/bambuddy/102").status_code == 502
+    assert _invoice_count() == 0
+
+
+def test_import_unknown_hash_into_unsaved_invoice(configured, mock, spools):
+    _mock_archives(mock)
+    r = configured.post("/rechnungen/neu/bambuddy/101", data={"quantity": "3"},
+                        follow_redirects=False)
+    assert r.headers["location"] == "/bambuddy/import/101?rechnung=neu&menge=3"
+    assert _invoice_count() == 0
+    page = configured.get(r.headers["location"])
+    assert page.status_code == 200
+    assert 'name="rechnung" value="neu"' in page.text and 'value="3"' in page.text
+    assert 'href="/bambuddy/archive?rechnung=neu"' in page.text
+    assert _invoice_count() == 0
+    # a form error creates neither product nor draft
+    bad = configured.post("/bambuddy/import/101/neu", data=_new_form("neu", pieces_per_plate=""))
+    assert bad.status_code == 422 and _invoice_count() == 0
+    ok = configured.post("/bambuddy/import/101/neu", data=_new_form("neu", quantity="3"),
+                         follow_redirects=False)
+    assert ok.status_code == 303
+    with SessionLocal() as db:
+        (inv,) = db.scalars(select(Invoice)).all()
+        (art,) = db.scalars(select(Article)).all()
+    assert ok.headers["location"] == f"/rechnungen/{inv.id}"
+    (line,) = _lines(inv.id)
+    assert line.article_id == art.id and line.quantity == 3
+
+
+def test_assign_into_unsaved_invoice(configured, mock, spools):
+    _mock_archives(mock)
+    aid = _article(name="Vorhandene Vase")
+    bad = configured.post("/bambuddy/import/101/zuordnen", data={"article_id": "", "rechnung": "neu"})
+    assert bad.status_code == 422 and _invoice_count() == 0
+    r = configured.post("/bambuddy/import/101/zuordnen",
+                        data={"article_id": str(aid), "rechnung": "neu", "quantity": "1"},
+                        follow_redirects=False)
+    assert r.status_code == 303
+    with SessionLocal() as db:
+        (inv,) = db.scalars(select(Invoice)).all()
+    assert r.headers["location"].startswith(f"/rechnungen/{inv.id}")
+    (line,) = _lines(inv.id)
+    assert line.article_id == aid
+
+
+def test_import_buttons_guard_against_double_submit(configured, mock, spools, make_draft):
+    iid = make_draft()
+    mock.get("/api/v1/archives/").respond(json=fixture("archives.json"))
+    _mock_archives(mock)
+    for page in (configured.get(f"/bambuddy/archive?rechnung={iid}").text,
+                 configured.get(f"/bambuddy/import/102?rechnung={iid}").text):
+        forms = [f for f in page.split("<form")[1:] if 'method="post"' in f and "/logout" not in f]
+        assert forms and all("data-submit-once" in f for f in forms)

@@ -72,6 +72,23 @@
           if (open) { var first = document.querySelector("#sidebar a"); if (first) { first.focus(); } }
         }
       });
+      // Forms that create something (drafts, lines): a double click must not send them twice.
+      document.addEventListener("submit", function (event) {
+        var form = event.target;
+        if (!form.matches || !form.matches("[data-submit-once]") || event.defaultPrevented) { return; }
+        if (form.getAttribute("data-sent")) { event.preventDefault(); return; }
+        form.setAttribute("data-sent", "1");
+        setTimeout(function () {
+          form.querySelectorAll("button[type=submit], button:not([type])").forEach(function (b) { b.disabled = true; });
+        }, 0);
+      });
+      window.addEventListener("pageshow", function (event) {  // back button: page from the cache
+        if (!event.persisted) { return; }
+        document.querySelectorAll("[data-submit-once][data-sent]").forEach(function (form) {
+          form.removeAttribute("data-sent");
+          form.querySelectorAll("button").forEach(function (b) { b.disabled = false; });
+        });
+      });
       document.addEventListener("keydown", function (event) {
         var toggle = document.querySelector("[data-menu-toggle]");
         if (event.key === "Escape" && toggle && toggle.getAttribute("aria-expanded") === "true") {

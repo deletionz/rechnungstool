@@ -1,6 +1,7 @@
-{# Customer select of the draft header. Unsaved page: the first choice creates the draft. #}
+{# Customer select of the draft header. Saved draft: auto-saved with the header form. Unsaved
+   page: nothing happens on change (arrow keys would create a draft per key press); the
+   "Übernehmen" button next to it (see invoice_header.html) creates the draft. #}
 <select name="customer_id" id="header-customer_id"{% if errors.get("customer_id") %} aria-invalid="true"{% endif %} aria-describedby="header-err-customer_id"
-        {%- if unsaved %} hx-post="/rechnungen/neu/kunde" hx-trigger="change" hx-swap="none"{% endif %}
         {%- if oob %} hx-swap-oob="true"{% endif %}>
   <option value="">– bitte wählen –</option>
   {% for c in customers %}

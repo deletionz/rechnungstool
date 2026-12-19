@@ -414,14 +414,18 @@ def _bom_snapshot(db: Session, line: InvoiceLine) -> list[dict]:
     ]
 
 
-def _current_logo(data_dir: Path, settings: AppSettings, number: str) -> Path | None:
-    """The uploaded logo file, or None (no logo or file missing)."""
+def _current_logo(
+    data_dir: Path, settings: AppSettings, number: str, *, warn: bool = True
+) -> Path | None:
+    """The uploaded logo file, or None (no logo or file missing; logged unless `warn=False`,
+    e.g. for the live preview, which is no invoice)."""
     name = settings.logo_filename
     if not name:
         return None
     source = data_dir / "uploads" / name
     if Path(name).name != name or not source.is_file():
-        log.warning("Logo-Datei fehlt, Rechnung %s wird ohne Logo erstellt", number)
+        if warn:
+            log.warning("Logo-Datei fehlt, Rechnung %s wird ohne Logo erstellt", number)
         return None
     return source
 

@@ -507,10 +507,35 @@ dl.calc { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; margi
 dl.calc dt { color: var(--muted); }
 dl.calc dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
-.list.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .75rem; }
+/* Bambuddy import grid (Task 9): fixed 4:3 picture, title max. two lines, button at the bottom */
+.list.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
 .list.tiles li { display: block; border: 0; padding: 0; }
-.list.tiles li.card { padding: .9rem; margin: 0; border: 1px solid var(--line); }
-.list.tiles img { max-width: 100%; height: auto; border-radius: var(--radius-sm); }
+.list.tiles li.card { display: flex; flex-direction: column; gap: .35rem; padding: .75rem; margin: 0; border: 1px solid var(--line); min-width: 0; }
+.list.tiles .tile-note, .list.tiles .tile-more { grid-column: 1 / -1; }
+.tile-thumb {
+  position: relative; aspect-ratio: 4 / 3; overflow: hidden;
+  background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+}
+.tile-img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.tile-placeholder {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: .3rem; color: var(--muted); font-size: .85rem;
+}
+.tile-placeholder[hidden] { display: none; }
+.tile-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; line-height: 1.3;
+}
+.tile-values { font-size: .85rem; margin: 0; }
+.tile-action { margin-top: auto; padding-top: .25rem; }
+.tile-action form { display: flex; align-items: flex-end; gap: .5rem; }
+.tile-action .tile-qty { flex: 0 0 4.5rem; margin: 0; font-size: .85rem; }
+.tile-action form > button.primary { flex: 1 1 auto; margin: 0; padding-inline: .6rem; }
+.tile-action > .button { width: 100%; }
+
+.select-apply { display: flex; gap: .5rem; align-items: flex-end; }
+.select-apply select { flex: 1 1 auto; min-width: 0; }
+.select-apply > button { flex: none; margin: .3rem 0 0; }
 
 img { max-width: 100%; height: auto; }
 pre, code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9em; }

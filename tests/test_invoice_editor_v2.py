@@ -144,7 +144,8 @@ def test_header_only_change_on_unsaved_creates_nothing(auth_client):
     page = auth_client.get("/rechnungen/neu").text
     form = page[page.index('id="invoice-header"'):page.index("</form>", page.index('id="invoice-header"'))]
     assert "/kopf" not in form  # no auto-save target on the unsaved page
-    assert 'hx-post="/rechnungen/neu/kunde"' in form  # only the customer choice creates the draft
+    # only "Übernehmen" of the customer creates the draft (Task 9: no hx-post on the select)
+    assert 'action="/rechnungen/neu/kunde"' in form and "Übernehmen" in form
     # the other header fields are shown with their defaults but send nothing
     for name in ("delivery_date", "payment_days", "shipping_method_id", "shipping_amount"):
         field = re.search(rf'<(input|select)[^>]*name="{name}"[^>]*>', form).group(0)
@@ -321,7 +322,8 @@ def test_customer_live_search_sets_customer(auth_client, make_draft):
     assert f'&#34;customer_id&#34;: &#34;{cid}&#34;' in r.text or f'"customer_id": "{cid}"' in html.unescape(r.text)
     # the hit posts the header with the new customer: saved and the select comes back out of band
     s = auth_client.post(f"/rechnungen/{iid}/kopf", headers=HX,
-                         data={"customer_id": str(cid), "payment_days": "14", "shipping_amount": "0"})
+                         data={"customer_id": str(cid), "payment_days": "14", "shipping_amount": "0",
+                               "from_search": "1"})  # the hit button sends from_search (Task 9)
     assert s.status_code == 200
     assert re.search(r'<select[^>]*id="header-customer_id"[^>]*hx-swap-oob="true"', s.text)
     assert f'<option value="{cid}" selected>' in s.text
@@ -342,3 +344,83 @@ def test_invoice_list_finds_drafts_by_customer_company(auth_client, make_draft):
     assert "data-draft" in r.text
     r = auth_client.get("/rechnungen", params={"q": "erika"}, headers=HX)
     assert "data-draft" in r.text
+
+
+# ---- review fixes (Task 9) -------------------------------------------------------------------
+
+
+def test_unsaved_customer_select_needs_explicit_choice(auth_client):
+    _customer()
+    page = auth_client.get("/rechnungen/neu").text
+    form = page[page.index('id="invoice-header"'):page.index("</form>", page.index('id="invoice-header"'))]
+    select_tag = re.search(r'<select[^>]*name="customer_id"[^>]*>', form).group(0)
+    assert "hx-post" not in select_tag and "hx-trigger" not in select_tag  # arrow keys do nothing
+    assert re.search(r'<button type="submit"[^>]*>Übernehmen</button>', form)
+    assert 'action="/rechnungen/neu/kunde"' in form and "data-submit-once" in form
+    assert _counts() == (0, 0)
+
+
+def test_saved_draft_select_keeps_autosave(auth_client, make_draft):
+    iid = make_draft()
+    page = auth_client.get(f"/rechnungen/{iid}").text
+    form = page[page.index('id="invoice-header"'):page.index("</form>", page.index('id="invoice-header"'))]
+    assert f'hx-post="/rechnungen/{iid}/kopf"' in form and 'hx-trigger="change"' in form
+    assert "Übernehmen" not in form
+
+
+def test_customer_select_is_swapped_only_after_live_search(auth_client, make_draft):
+    first, second = _customer(), _customer(company="Beispiel AG", name="Max Muster")
+    iid = make_draft(customer_id=first)
+    base = {"delivery_date": "", "payment_days": "14", "shipping_method_id": "", "shipping_amount": "0"}
+    by_select = auth_client.post(f"/rechnungen/{iid}/kopf", headers=HX,
+                                 data={**base, "customer_id": str(second)})
+    assert by_select.status_code == 200
+    assert 'id="header-customer_id"' not in by_select.text  # keyboard focus stays in the select
+    by_search = auth_client.post(f"/rechnungen/{iid}/kopf", headers=HX,
+                                 data={**base, "customer_id": str(first), "from_search": "1"})
+    assert 'id="header-customer_id"' in by_search.text and 'hx-swap-oob="true"' in by_search.text
+    with SessionLocal() as db:
+        assert db.get(Invoice, iid).customer_id == first
+
+
+def test_hits_and_add_forms_guard_against_double_submit(auth_client, make_draft):
+    _customer()
+    _fixed_article()
+    iid = make_draft()
+    for rechnung in ("", str(iid)):
+        hits = auth_client.get(f"/kunden/suche?q=Muster&rechnung={rechnung}").text
+        assert 'hx-disabled-elt="this"' in hits and '"from_search": "1"' in hits
+    for base in ("/rechnungen/neu", f"/rechnungen/{iid}"):
+        hits = auth_client.get(f"{base}/artikelsuche?q=Muster").text
+        assert "<form" in hits and all("data-submit-once" in f for f in hits.split("<form")[1:])
+        page = auth_client.get(base).text
+        free = page[page.index('class="free-line"') - 200:]
+        assert "data-submit-once" in free[:400]
+    script = auth_client.get("/rechnungen/neu").text
+    assert "[data-submit-once]" in script and "pageshow" in script
+
+
+def test_preview_shows_logo_without_warning(auth_client, config, caplog):
+    uploads = config.data_dir / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    (uploads / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8)
+    with SessionLocal() as db:
+        db.get(AppSettings, 1).logo_filename = "logo.png"
+        db.commit()
+    assert "data:image/png;base64" in html.unescape(auth_client.get("/rechnungen/neu/vorschau").text)
+    with SessionLocal() as db:
+        db.get(AppSettings, 1).logo_filename = "fehlt.png"
+        db.commit()
+    caplog.clear()
+    r = auth_client.get("/rechnungen/neu/vorschau")
+    assert r.status_code == 200 and "data:image" not in html.unescape(r.text)
+    assert "Logo" not in caplog.text  # the preview is no invoice: no warning
+
+
+def test_login_focuses_username(auth_client):
+    auth_client.post("/logout")
+    page = auth_client.get("/login").text
+    assert "Anmelden" in page
+    tag = re.search(r'<input[^>]*name="username"[^>]*>', page).group(0)
+    assert "autofocus" in tag
+    assert "autofocus" not in re.search(r'<input[^>]*name="password"[^>]*>', page).group(0)

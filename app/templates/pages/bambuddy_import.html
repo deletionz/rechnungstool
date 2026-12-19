@@ -9,11 +9,11 @@
 
 <section class="card">
   <h2>Neues Produkt</h2>
-  <form method="post" action="/bambuddy/import/{{ archive_id }}/neu">
+  <form method="post" action="/bambuddy/import/{{ archive_id }}/neu" data-submit-once>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="kind" value="print">
     <input type="hidden" name="unit" value="Stück">
-    <input type="hidden" name="rechnung" value="{{ invoice.id if invoice else '' }}">
+    <input type="hidden" name="rechnung" value="{{ invoice_ref }}">
     {% if errors.get("_hash") %}<p class="error" role="alert">{{ errors["_hash"] }}</p>{% endif %}
     <div hx-post="/artikel/calc" hx-trigger="input changed delay:300ms, change delay:300ms"
          hx-include="closest form" hx-target="#calc-result" hx-swap="outerHTML">
@@ -42,9 +42,9 @@
   <h2>Vorhandenem Produkt zuordnen</h2>
   {% if assign_error %}<p class="error" role="alert">{{ assign_error }}</p>{% endif %}
   {% if has_hash %}
-  <form method="post" action="/bambuddy/import/{{ archive_id }}/zuordnen">
+  <form method="post" action="/bambuddy/import/{{ archive_id }}/zuordnen" data-submit-once>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="rechnung" value="{{ invoice.id if invoice else '' }}">
+    <input type="hidden" name="rechnung" value="{{ invoice_ref }}">
     <label class="field"><span class="field-label">Produkt</span>
       <select name="article_id">
         <option value="">– bitte wählen –</option>
@@ -63,5 +63,5 @@
   {% endif %}
 </section>
 
-<p>{% if invoice %}<a href="/bambuddy/archive?rechnung={{ invoice.id }}">Zurück zur Auswahl</a>{% else %}<a href="/bambuddy/archive">Zurück zur Auswahl</a>{% endif %}</p>
+<p>{% if invoice %}<a href="/bambuddy/archive?rechnung={{ invoice_ref }}">Zurück zur Auswahl</a>{% else %}<a href="/bambuddy/archive">Zurück zur Auswahl</a>{% endif %}</p>
 {% endblock %}
