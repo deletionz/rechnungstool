@@ -141,7 +141,7 @@ def test_upgrade_from_0001_with_v1_data(tmp_path):
                 "local", "", "PLA", "", ""
             )
             assert sort.price_per_kg == D("20.00")
-            assert sort.remaining_g == 0 and sort.spool_count == 0
+            assert sort.remaining_g is None and sort.spool_count == 0
             assert sort.price_mismatch is False and sort.stale is False
 
             art = db.get(Article, ids["local_art"])

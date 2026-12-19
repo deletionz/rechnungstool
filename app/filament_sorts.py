@@ -6,9 +6,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import clock
 from app.bambuddy import BambuddyClient, BambuddyError, Spool
 from app.models import FilamentSort
 from app.settings_service import get_settings
@@ -75,8 +78,14 @@ def build_sorts(spools: list[Spool]) -> list[SortSummary]:
 
 
 def _naive(now: datetime) -> datetime:
-    """The app stores local wall time without tzinfo."""
-    return now.replace(tzinfo=None)
+    """The app stores local wall time without tzinfo; aware values go to the app's zone first."""
+    if now.tzinfo is None:
+        return now
+    try:
+        zone = ZoneInfo(clock._default_tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        return now.astimezone().replace(tzinfo=None)
+    return now.astimezone(zone).replace(tzinfo=None)
 
 
 def sync_sorts(db: Session, client: BambuddyClient, now: datetime) -> str | None:
@@ -161,5 +170,8 @@ def low_sorts(db: Session, threshold_g: int) -> list[FilamentSort]:
     return [
         r
         for r in selectable_sorts(db)
-        if not r.stale and (r.spool_count > 0 or r.source == "local") and r.remaining_g < threshold_g
+        if not r.stale
+        and (r.spool_count > 0 or r.source == "local")
+        and r.remaining_g is not None
+        and r.remaining_g < threshold_g
     ]

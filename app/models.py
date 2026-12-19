@@ -111,7 +111,7 @@ class FilamentSort(Base):
     color: Mapped[str] = mapped_column(default="")
     rgba: Mapped[str | None]
     price_per_kg: Mapped[Decimal | None] = mapped_column(DecimalText)
-    remaining_g: Mapped[int] = mapped_column(default=0)
+    remaining_g: Mapped[int | None] = mapped_column(default=None)  # None = stock unknown
     spool_count: Mapped[int] = mapped_column(default=0)
     price_mismatch: Mapped[bool] = mapped_column(default=False)
     stale: Mapped[bool] = mapped_column(default=False)  # no longer in Bambuddy

@@ -200,7 +200,7 @@ def test_sync_failure_keeps_sorts_and_stores_reason(client, mock):
 
 def test_sync_accepts_tz_aware_now(client, mock):
     mock.get("/api/v1/inventory/spools").respond(200, json=[])
-    aware = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    aware = datetime(2026, 12, 19, 11, 0, tzinfo=timezone.utc)  # 12:00 in Europe/Berlin (winter)
     with SessionLocal() as db:
         sync_sorts(db, make_client(), aware)
         assert get_settings(db).filament_synced_at == NOW
@@ -265,7 +265,20 @@ def test_low_sorts_threshold(client):
             FilamentSort(key="ok", source="bambuddy", spool_count=1, remaining_g=250),
             FilamentSort(key="empty", source="bambuddy", spool_count=0, remaining_g=0),
             FilamentSort(key="stale", source="bambuddy", spool_count=1, remaining_g=1, stale=True),
-            FilamentSort(key="loc", source="local", remaining_g=0),
+            FilamentSort(key="loc", source="local", remaining_g=100),
+            FilamentSort(key="loc_unknown", source="local"),
         ])
         db.commit()
         assert {r.key for r in low_sorts(db, 250)} == {"low", "loc"}
+
+
+def test_stale_sort_becomes_fresh_when_it_reappears(client, mock):
+    route = mock.get("/api/v1/inventory/spools").respond(200, json=[])
+    key = sort_key("Musterfila", "PLA", "Basic", "Schwarz")
+    with SessionLocal() as db:
+        db.add(FilamentSort(key=key, source="bambuddy", stale=True, remaining_g=0))
+        db.commit()
+        route.respond(200, json=spools_json()[:1])
+        assert sync_sorts(db, make_client(), NOW) is None
+        row = sorts_by_key(db)[key]
+        assert row.stale is False and row.remaining_g == 749 and row.synced_at == NOW
