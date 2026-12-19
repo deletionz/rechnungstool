@@ -6,7 +6,7 @@
       "runtimeExecutable": ".venv/Scripts/python",
       "runtimeArgs": ["-m", "uvicorn", "app.main:app_factory", "--factory", "--port", "8765"],
       "env": {
-        "DATA_DIR": "C:/Users/shisu/AppData/Local/Temp/claude/s/191130945273/scratchpad/demo-data",
+        "DATA_DIR": "./.devdata/demo",
         "RECHNUNGSTOOL_DISABLE_SCHEDULER": "1"
       },
       "port": 8765
@@ -16,7 +16,7 @@
       "runtimeExecutable": ".venv/Scripts/python",
       "runtimeArgs": ["-m", "uvicorn", "app.main:app_factory", "--factory", "--port", "8766"],
       "env": {
-        "DATA_DIR": "C:/Users/shisu/AppData/Local/Temp/claude/s/191130945273/scratchpad/fresh-data",
+        "DATA_DIR": "./.devdata/fresh",
         "RECHNUNGSTOOL_DISABLE_SCHEDULER": "1"
       },
       "port": 8766

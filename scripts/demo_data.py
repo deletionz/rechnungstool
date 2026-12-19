@@ -10,6 +10,7 @@ made up. Refuses to run on a data directory that already has a user.
 """
 
 import os
+import sqlite3
 import sys
 from datetime import date, datetime
 from decimal import Decimal
@@ -36,12 +37,27 @@ def fake_render(doc, logo_path) -> bytes:
     return FAKE_PDF
 
 
+def _has_users(db_path: Path) -> bool:
+    """True if the database file already has a users table with at least one row (read-only)."""
+    if not db_path.exists():
+        return False
+    con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone():
+            return False
+        return con.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0
+    finally:
+        con.close()
+
+
 def main() -> None:
     data_dir = Path(os.environ.get("DATA_DIR", "")).resolve()
     if not os.environ.get("DATA_DIR"):
         sys.exit("DATA_DIR fehlt")
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / DB_FILENAME
+    if _has_users(db_path):  # check BEFORE migrating, so a real database is never touched
+        sys.exit("Datenordner hat schon Daten – Demo-Daten nur in einen leeren Ordner.")
     run_migrations(db_path)
     engine = init_engine(db_path)
     now = datetime(2026, 12, 18, 10, 0)

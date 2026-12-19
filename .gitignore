@@ -7,3 +7,4 @@ __pycache__/
 *.egg-info/
 Rechnungstool Start-Prompt.md
 .superpowers/
+.devdata/
