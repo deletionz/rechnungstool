@@ -1,0 +1,12 @@
+{# Fixed bottom bar of the editor below 1100 px: total, profit and finalize. #}
+<div id="editor-bar" class="editor-bar"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <div class="editor-bar-sums">
+    <span>Summe <strong>{{ format_eur(totals.total) }}</strong></span>
+    <span class="editor-bar-profit">Gewinn {{ format_eur(totals.profit) }}</span>
+  </div>
+  {% if unsaved %}
+  <button type="button" class="primary" disabled>Finalisieren …</button>
+  {% else %}
+  <a class="button primary" href="/rechnungen/{{ invoice.id }}/finalisieren">Finalisieren …</a>
+  {% endif %}
+</div>

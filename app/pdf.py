@@ -30,7 +30,7 @@ class InvoiceDocument:
     """Everything the PDF needs, taken only from frozen snapshot data."""
 
     kind: str  # "invoice" | "cancellation"
-    number: str
+    number: str | None  # None only in the live preview of a draft
     invoice_date: date
     delivery_date: date
     due_date: date

@@ -1,0 +1,19 @@
+{# Hits of the customer live search in the invoice editor. Each button posts the header form
+   (#invoice-header) with this customer: auto-save of a draft, or creating the draft on the
+   unsaved page. #}
+{% if hits %}
+<ul class="hit-list" aria-label="Gefundene Kunden">
+  {% for c in hits %}
+  <li class="hit">
+    <span class="hit-text"><strong>{{ c.company or c.name }}</strong>
+      <span class="hint">{% if c.company %}{{ c.name }} · {% endif %}{{ c.zip_code }} {{ c.city }}</span></span>
+    <button type="button" class="secondary hit-button" hx-post="{{ target }}" hx-include="#invoice-header"
+            hx-vals='{{ {"customer_id": c.id|string}|tojson }}' hx-swap="none"
+            aria-label="{{ c.company or c.name }} wählen">Wählen</button>
+  </li>
+  {% endfor %}
+</ul>
+{% if more %}<p class="hint">Weitere Treffer – bitte die Suche verfeinern.</p>{% endif %}
+{% elif q %}
+<p class="hint">Kein Kunde gefunden. <a href="/kunden/neu">Neuen Kunden anlegen</a></p>
+{% endif %}

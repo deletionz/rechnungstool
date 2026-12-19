@@ -1,0 +1,23 @@
+{# Hits of the article live search in the invoice editor: each adds one piece as a new line
+   (quantity can be changed in the line afterwards). Plain forms, so they work without htmx. #}
+{% if hits %}
+<ul class="hit-list" aria-label="Gefundene Artikel">
+  {% for a in hits %}
+  <li class="hit">
+    <span class="hit-text"><strong>{{ a.name }}</strong>
+      <span class="hint">{% if a.kind == "print" %}Druckprodukt{% else %}Festpreis{% if a.fixed_price is not none %} · {{ format_eur(a.fixed_price) }}{% endif %}{% endif %} · {{ a.unit }}</span></span>
+    <form method="post" action="{{ add_url }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="article_id" value="{{ a.id }}">
+      <input type="hidden" name="quantity" value="1">
+      <button type="submit" class="secondary hit-button" aria-label="{{ a.name }} hinzufügen">Hinzufügen</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% if more %}<p class="hint">Weitere Treffer – bitte die Suche verfeinern.</p>{% endif %}
+{% elif q %}
+<p class="hint">Kein Artikel gefunden. <a href="/artikel/neu">Neuen Artikel anlegen</a></p>
+{% else %}
+<p class="hint">Noch keine Artikel angelegt. <a href="/artikel/neu">Artikel anlegen</a></p>
+{% endif %}

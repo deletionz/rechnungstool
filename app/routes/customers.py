@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.auth import require_user
 from app.db import get_db
 from app.models import Customer, User
+from app.numbers import parse_int
 from app.search import clean_query, matches
 from app.templating import render, render_results
 from app.validation import customer_errors, customer_problems
@@ -77,6 +78,32 @@ def customer_list(
     return render_results(
         request, "pages/customers.html", "partials/customers_results.html", user=user,
         customers=customers, q=q, flagged=flagged,
+    )  # fmt: skip
+
+
+MAX_HITS = 10
+
+
+@router.get("/kunden/suche")
+def customer_search(
+    request: Request,
+    q: str = "",
+    rechnung: str = "",
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Live search of the invoice editor: hits whose button sets the draft's customer.
+
+    `rechnung` = id of the draft (its header auto-save is posted); empty/invalid = the unsaved
+    "Neue Rechnung" page (the choice creates the draft). An empty query shows no hits.
+    """
+    q = clean_query(q)
+    draft_id = parse_int(rechnung, maximum=2_147_483_647)
+    query = select(Customer).order_by(func.lower(func.coalesce(Customer.company, Customer.name)))
+    found = [c for c in db.scalars(query) if matches(q, c.company, c.name, c.city, c.zip_code)] if q else []
+    return render(
+        request, "partials/customer_hits.html", hits=found[:MAX_HITS], more=len(found) > MAX_HITS,
+        q=q, target=f"/rechnungen/{draft_id}/kopf" if draft_id else "/rechnungen/neu/kunde",
     )  # fmt: skip
 
 

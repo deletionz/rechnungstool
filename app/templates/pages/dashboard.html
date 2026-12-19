@@ -4,10 +4,7 @@
 {% block content %}
 {% call m.page_header("Start") %}
   <a class="button" href="/artikel/neu">{{ m.icon("plus") }}<span>Neuer Artikel</span></a>
-  <form method="post" action="/rechnungen/neu">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="primary">{{ m.icon("plus") }}<span>Neue Rechnung</span></button>
-  </form>
+  <a class="button primary" href="/rechnungen/neu">{{ m.icon("plus") }}<span>Neue Rechnung</span></a>
 {% endcall %}
 
 <div class="kpi-grid">

@@ -1,0 +1,1 @@
+<div id="customer-hint"{% if oob %} hx-swap-oob="true"{% endif %}>{% if customer_hint %}<p class="hint" role="status">Angaben prüfen: {{ customer_hint|join(" ") }} <a href="/kunden/{{ invoice.customer_id }}">Kunde bearbeiten</a></p>{% endif %}</div>

@@ -42,11 +42,13 @@ from app.invoices import (
     is_overdue,
     mark_paid,
     mark_unpaid,
+    new_draft,
+    preview_document,
     set_shipping,
     update_line,
 )
-from app.pdf import render_invoice_pdf
-from app.models import Article, Customer, Invoice, InvoiceLine, ShippingMethod, User
+from app.pdf import logo_data_uri, render_invoice_html, render_invoice_pdf
+from app.models import AppSettings, Article, Customer, Invoice, InvoiceLine, ShippingMethod, User
 from app.numbers import (
     UNITS,
     format_decimal,
@@ -71,6 +73,10 @@ MSG_DB_BUSY = ("Die Datenbank ist gerade beschäftigt – bitte Seite neu laden 
 MAX_PAYMENT_DAYS = 3650
 MSG_AMOUNT = "Bitte einen Betrag (0 oder mehr) angeben."
 MSG_PERCENT = "Bitte Prozent (0 oder mehr) angeben."
+MSG_CUSTOMER = "Bitte einen Kunden aus der Liste wählen."
+NEW_URL = "/rechnungen/neu"
+MAX_HITS = 10
+SAVED_TRIGGER = {"HX-Trigger": "invoice-saved"}  # the live preview reloads on this event
 
 
 def _get_invoice(db: Session, invoice_id: int) -> Invoice:
@@ -149,28 +155,47 @@ def _update_hint(request: Request, db: Session, client: BambuddyClient | None) -
     }  # fmt: skip
 
 
+def _customers(db: Session) -> list[Customer]:
+    return list(db.scalars(select(Customer).order_by(func.lower(Customer.name))))
+
+
+def _customer_hint(db: Session, invoice: Invoice) -> list[str]:
+    chosen = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
+    return customer_problems(chosen) if chosen else []
+
+
 def _page(
     request: Request, user: User, db: Session, invoice: Invoice, client: BambuddyClient | None, *,
     errors: dict | None = None, header: dict | None = None, add_values: dict | None = None,
     status_code: int = 200,
 ) -> Response:  # fmt: skip
+    """The draft editor. A draft without id (`new_draft`) is the unsaved "Neue Rechnung" page:
+    its actions go to `/rechnungen/neu/...` and create the draft first."""
+    unsaved = invoice.id is None
     articles = db.scalars(select(Article).order_by(func.lower(Article.name))).all()
-    customers = db.scalars(select(Customer).order_by(func.lower(Customer.name))).all()
     shipping = db.scalars(select(ShippingMethod).order_by(ShippingMethod.id)).all()
     totals = draft_totals(db, invoice, client)
     commit_fallbacks(db)
-    chosen = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
     return render(
         request, "pages/invoice_edit.html", status_code,
-        customer_hint=customer_problems(chosen) if chosen else [],
+        customer_hint=_customer_hint(db, invoice), unsaved=unsaved,
+        base_url=NEW_URL if unsaved else f"/rechnungen/{invoice.id}",
         user=user, invoice=invoice, totals=totals, errors=errors or {},
         header=header if header is not None else _header_values(invoice),
-        add_values=add_values or {}, articles=articles, customers=customers,
+        add_values=add_values or {}, articles=articles, customers=_customers(db),
         shipping_methods=shipping, units=UNITS, line_values=_line_values,
         format_eur=format_eur, format_decimal=format_decimal, oob=False,
         bambuddy_enabled=client is not None, bambuddy_note=pricing_note(db, client),
-        update_hint=_update_hint(request, db, client),
+        update_hint=None if unsaved else _update_hint(request, db, client),
     )  # fmt: skip
+
+
+def _created(request: Request, invoice: Invoice) -> Response:
+    """Answer after the unsaved page created its draft: go to the draft's own page."""
+    target = f"/rechnungen/{invoice.id}"
+    if request.headers.get("HX-Request"):
+        return Response(status_code=200, headers={"HX-Redirect": target})
+    return RedirectResponse(target, status_code=303)
 
 
 def _now(request: Request) -> datetime:
@@ -202,6 +227,7 @@ class ListRow:
     amount: Decimal
     badge: tuple[str, str]
     overdue: bool
+    customer_search: str = ""  # company and name (the column shows only one of them)
 
     @property
     def attrs(self) -> Markup:
@@ -212,20 +238,22 @@ class ListRow:
 
 
 def _list_row(
-    db: Session, invoice: Invoice, today: date, customers: dict[int, str],
+    db: Session, invoice: Invoice, today: date, customers: dict[int, tuple[str | None, str]],
     client: BambuddyClient | None,
 ) -> ListRow:  # fmt: skip
     if invoice.status == "draft":
         day = invoice.created_at.date()
-        customer = customers.get(invoice.customer_id, "") if invoice.customer_id else ""
+        company, name = customers.get(invoice.customer_id, (None, "")) if invoice.customer_id else (None, "")
         amount = draft_totals(db, invoice, client).total
     else:
         day = invoice.invoice_date
         snap = invoice.customer_snapshot or {}
-        customer = snap.get("company") or snap.get("name") or ""
+        company, name = snap.get("company"), snap.get("name") or ""
         amount = invoice.total or Decimal("0")
+    customer = company or name or ""
     overdue = is_overdue(invoice, today)
-    return ListRow(invoice, day, customer, amount, badge(invoice, today), overdue)
+    return ListRow(invoice, day, customer, amount, badge(invoice, today), overdue,
+                   customer_search=" ".join(x for x in (company, name) if x))  # fmt: skip
 
 
 @router.get("/rechnungen")
@@ -236,7 +264,8 @@ def invoice_list(
 ) -> Response:  # fmt: skip
     """All invoices, newest first; filters and sums in Python (money is text in SQLite)."""
     today = _now(request).date()
-    customers = dict(db.execute(select(Customer.id, Customer.name)).all())
+    customers = {cid: (company, name) for cid, company, name
+                 in db.execute(select(Customer.id, Customer.company, Customer.name))}  # fmt: skip
     rows = [_list_row(db, inv, today, customers, client) for inv in db.scalars(select(Invoice))]
     commit_fallbacks(db)
     rows.sort(key=lambda r: (r.day, r.invoice.seq or 0, r.invoice.id), reverse=True)
@@ -250,7 +279,7 @@ def invoice_list(
         r for r in rows
         if (year is None or r.day.year == year)
         and (not status or STATUS_FILTERS[status](r.invoice, r.overdue))
-        and matches(q, r.invoice.number, r.customer, r.badge[1], r.day.strftime("%d.%m.%Y"))
+        and matches(q, r.invoice.number, r.customer_search, r.badge[1], r.day.strftime("%d.%m.%Y"))
     ]  # fmt: skip
     total = sum((r.amount for r in shown if r.invoice.status != "draft"), Decimal("0"))
     return render_results(
@@ -260,12 +289,138 @@ def invoice_list(
     )  # fmt: skip
 
 
+@router.get("/rechnungen/neu")
+def invoice_new_page(
+    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:  # fmt: skip
+    """Editor of a new, not yet saved invoice: no row until a customer or a line is chosen."""
+    return _page(request, user, db, new_draft(db, _now(request)), client)
+
+
 @router.post("/rechnungen/neu")
-def invoice_new(
+def invoice_new(user: User = Depends(require_user)) -> Response:
+    """Kept for old links/forms: a new invoice is no longer created here (see the GET page)."""
+    return RedirectResponse(NEW_URL, status_code=303)
+
+
+@router.post("/rechnungen/neu/kunde")
+def invoice_new_customer(
+    request: Request, customer_id: str = Form(""),
+    user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:  # fmt: skip
+    """First customer choice on the unsaved page: creates the draft with this customer."""
+    cid = parse_int(customer_id.strip())
+    customer = db.get(Customer, cid) if cid else None
+    if customer is None:
+        draft = new_draft(db, _now(request))
+        errors = {"customer_id": MSG_CUSTOMER}
+        header = {**_header_values(draft), "customer_id": customer_id.strip()}
+        if request.headers.get("HX-Request"):
+            return _header_partial(request, user, db, draft, client, errors, header, 422)
+        return _page(request, user, db, draft, client, errors=errors, header=header, status_code=422)
+    invoice = create_draft(db, _now(request), commit=False)
+    invoice.customer_id = customer.id
+    db.commit()
+    return _created(request, invoice)
+
+
+@router.post("/rechnungen/neu/positionen/artikel")
+def invoice_new_line_article(
+    request: Request, article_id: str = Form(""), quantity: str = Form("1"),
+    user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:  # fmt: skip
+    """First line on the unsaved page: creates the draft together with the line."""
+    article, qty, errors = _article_line(db, article_id, quantity)
+    if errors:
+        return _page(request, user, db, new_draft(db, _now(request)), client, errors=errors,
+                     status_code=422)  # fmt: skip
+    invoice = create_draft(db, _now(request), commit=False)
+    add_line_from_article(db, invoice, article, qty)  # commits draft and line together
+    return _created(request, invoice)
+
+
+@router.post("/rechnungen/neu/positionen/frei")
+def invoice_new_line_free(
+    request: Request,
+    description: str = Form(""), unit: str = Form("Stück"), quantity: str = Form("1"),
+    unit_price: str = Form(""),
+    user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:  # fmt: skip
+    add_values, qty, price, errors = _free_line(description, unit, quantity, unit_price)
+    if errors:
+        return _page(
+            request, user, db, new_draft(db, _now(request)), client, errors={"free": errors},
+            add_values=add_values, status_code=422,
+        )  # fmt: skip
+    invoice = create_draft(db, _now(request), commit=False)
+    add_free_line(db, invoice, add_values["description"], unit, qty, price)
+    return _created(request, invoice)
+
+
+def _preview(request: Request, db: Session, invoice: Invoice) -> Response:
+    """The PDF template filled with the draft's live values, in a sandboxed `iframe srcdoc`.
+
+    Prices come from the database only (no Bambuddy call; the editor page refreshed the sorts),
+    exactly like finalizing computes them. Nothing is written.
+    """
+    data_dir = request.app.state.config.data_dir
+    settings = db.get(AppSettings, 1)  # never get_settings: it would create the row
+    logo = (settings.logo_filename if settings else None) or ""
+    logo_path = data_dir / "uploads" / logo if logo and Path(logo).name == logo else None
+    doc = preview_document(db, invoice, None, _now(request).date())
+    html = render_invoice_html(doc, logo_data_uri(logo_path))
+    response = render(request, "partials/invoice_preview.html", html=html)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.get("/rechnungen/neu/vorschau")
+def invoice_new_preview(
     request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)
 ) -> Response:
-    invoice = create_draft(db, _now(request))
-    return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
+    return _preview(request, db, new_draft(db, _now(request)))
+
+
+def _article_hits(request: Request, db: Session, q: str, base_url: str) -> Response:
+    q = clean_query(q)
+    found = [
+        a for a in db.scalars(select(Article).order_by(func.lower(Article.name)))
+        if matches(q, a.name)
+    ]  # fmt: skip
+    return render(
+        request, "partials/invoice_article_hits.html", hits=found[:MAX_HITS],
+        more=len(found) > MAX_HITS, q=q, add_url=f"{base_url}/positionen/artikel",
+        format_eur=format_eur,
+    )  # fmt: skip
+
+
+@router.get("/rechnungen/neu/artikelsuche")
+def invoice_new_article_search(
+    request: Request, q: str = "", user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    return _article_hits(request, db, q, NEW_URL)
+
+
+@router.get("/rechnungen/{invoice_id}/artikelsuche")
+def invoice_article_search(
+    invoice_id: Id, request: Request, q: str = "", user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    invoice = _get_draft(db, invoice_id)
+    return _article_hits(request, db, q, f"/rechnungen/{invoice.id}")
+
+
+@router.get("/rechnungen/{invoice_id}/vorschau")
+def invoice_preview(
+    invoice_id: Id, request: Request, user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    return _preview(request, db, _get_draft(db, invoice_id))
 
 
 @router.get("/rechnungen/{invoice_id}")
@@ -559,42 +714,48 @@ def invoice_header(
             return _header_partial(request, user, db, invoice, client, errors, header, 422)
         return _page(request, user, db, invoice, client, errors=errors, header=header, status_code=422)
 
+    old_customer_id = invoice.customer_id
     invoice.customer_id = customer.id if customer else None
     invoice.delivery_date = delivery
     invoice.payment_days = days
     old_method_id = invoice.shipping_method_id
     set_shipping(db, invoice, method, amount)  # commits
     if htmx:  # auto-save: only what changed on the server goes back (see `_header_partial`)
-        return _header_partial(
+        response = _header_partial(
             request, user, db, invoice, client, {}, _header_values(invoice), 200,
             shipping_changed=invoice.shipping_method_id != old_method_id,
+            customer_changed=invoice.customer_id != old_customer_id,
         )  # fmt: skip
+        response.headers.update(SAVED_TRIGGER)
+        return response
     return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
 
 
 def _header_partial(
     request: Request, user: User, db: Session, invoice: Invoice, client: BambuddyClient | None,
     errors: dict, header: dict, status_code: int, *, shipping_changed: bool = False,
+    customer_changed: bool = False,
 ) -> Response:  # fmt: skip
     """Answer of the header auto-save: status, field errors and totals out of band; the shipping
-    amount field only when the method changed (the only value the server sets itself). The form
+    amount field only when the method changed (the only value the server sets itself), the
+    customer select and hint only when the customer was chosen from the live search. The form
     is never replaced, so input in other fields made during the request survives."""
     totals = draft_totals(db, invoice, client)
     commit_fallbacks(db)
     return render(
         request, "partials/invoice_header_saved.html", status_code, user=user, invoice=invoice,
         totals=totals, errors=errors, header=header, header_saved=not errors, oob=True,
-        shipping_changed=shipping_changed, format_eur=format_eur,
+        shipping_changed=shipping_changed, customer_changed=customer_changed,
+        customers=_customers(db) if customer_changed else [],
+        customer_hint=_customer_hint(db, invoice), unsaved=invoice.id is None,
+        format_eur=format_eur,
     )  # fmt: skip
 
 
-@router.post("/rechnungen/{invoice_id}/positionen/artikel")
-def line_add_article(
-    invoice_id: Id, request: Request, article_id: str = Form(""), quantity: str = Form("1"),
-    user: User = Depends(require_user), db: Session = Depends(get_db),
-    client: BambuddyClient | None = Depends(get_bambuddy_client),
-) -> Response:  # fmt: skip
-    invoice = _get_draft(db, invoice_id)
+def _article_line(
+    db: Session, article_id: str, quantity: str
+) -> tuple[Article | None, int | None, dict[str, str]]:
+    """(article, quantity, errors) of the "add article" form."""
     errors: dict[str, str] = {}
     aid = parse_int(article_id)
     article = db.get(Article, aid) if aid else None
@@ -603,21 +764,13 @@ def line_add_article(
     qty = parse_int(quantity)
     if qty is None or qty < 1:
         errors["article_quantity"] = "Bitte eine ganze Menge ab 1 angeben."
-    if errors:
-        return _page(request, user, db, invoice, client, errors=errors, status_code=422)
-    add_line_from_article(db, invoice, article, qty)
-    return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
+    return article, qty, errors
 
 
-@router.post("/rechnungen/{invoice_id}/positionen/frei")
-def line_add_free(
-    invoice_id: Id, request: Request,
-    description: str = Form(""), unit: str = Form("Stück"), quantity: str = Form("1"),
-    unit_price: str = Form(""),
-    user: User = Depends(require_user), db: Session = Depends(get_db),
-    client: BambuddyClient | None = Depends(get_bambuddy_client),
-) -> Response:  # fmt: skip
-    invoice = _get_draft(db, invoice_id)
+def _free_line(
+    description: str, unit: str, quantity: str, unit_price: str
+) -> tuple[dict, int | None, Decimal | None, dict[str, str]]:
+    """(form values, quantity, price, errors) of the "add free line" form."""
     errors: dict[str, str] = {}
     add_values = {
         "description": description.strip(), "unit": unit, "quantity": quantity.strip(),
@@ -633,6 +786,33 @@ def line_add_free(
     price = parse_money(unit_price, errors, "unit_price", MSG_AMOUNT)
     if price is None and "unit_price" not in errors:
         errors["unit_price"] = "Bitte einen Preis angeben."
+    return add_values, qty, price, errors
+
+
+@router.post("/rechnungen/{invoice_id}/positionen/artikel")
+def line_add_article(
+    invoice_id: Id, request: Request, article_id: str = Form(""), quantity: str = Form("1"),
+    user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:  # fmt: skip
+    invoice = _get_draft(db, invoice_id)
+    article, qty, errors = _article_line(db, article_id, quantity)
+    if errors:
+        return _page(request, user, db, invoice, client, errors=errors, status_code=422)
+    add_line_from_article(db, invoice, article, qty)
+    return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
+
+
+@router.post("/rechnungen/{invoice_id}/positionen/frei")
+def line_add_free(
+    invoice_id: Id, request: Request,
+    description: str = Form(""), unit: str = Form("Stück"), quantity: str = Form("1"),
+    unit_price: str = Form(""),
+    user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:  # fmt: skip
+    invoice = _get_draft(db, invoice_id)
+    add_values, qty, price, errors = _free_line(description, unit, quantity, unit_price)
     if errors:
         return _page(
             request, user, db, invoice, client, errors={"free": errors}, add_values=add_values,
@@ -705,11 +885,14 @@ def line_update(
     totals = draft_totals(db, invoice, client)
     commit_fallbacks(db)
     row = next(x for x in totals.lines if x.line.id == line.id)
-    return render(
+    response = render(
         request, "partials/invoice_line_status.html", status_code,
         user=user, invoice=invoice, row=row, totals=totals, errors=errors, oob=True,
         format_eur=format_eur, format_decimal=format_decimal,
     )  # fmt: skip
+    if not errors:
+        response.headers.update(SAVED_TRIGGER)
+    return response
 
 
 @router.post("/rechnungen/{invoice_id}/positionen/{line_id}/loeschen")

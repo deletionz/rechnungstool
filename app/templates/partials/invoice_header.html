@@ -1,32 +1,29 @@
 {# Header of a draft. Saved automatically on every change: the htmx response never replaces the
    form or its fields (the user may already be typing in the next one); it only updates the
-   status, the per-field error spans, the totals and - when the shipping method changed - the
-   shipping amount, all out of band. The button stays as fallback without JavaScript. #}
+   status, the per-field error spans, the totals and - when the shipping method or customer
+   changed - those fields, all out of band. The submit button is the fallback without JavaScript.
+   Unsaved page (`unsaved`): only the customer choice does something (it creates the draft);
+   the other fields show the defaults and can be changed once the draft exists. #}
 {% macro err(name) %}<span id="header-err-{{ name }}" class="error" role="alert">{{ errors.get(name, "") }}</span>{% endmacro %}
-<form id="invoice-header" method="post" action="/rechnungen/{{ invoice.id }}/kopf"
-      hx-post="/rechnungen/{{ invoice.id }}/kopf" hx-trigger="change"
-      hx-swap="none" hx-sync="this:queue all">
+{% set off = " disabled" if unsaved else "" %}
+<form id="invoice-header" class="header-grid" method="post" action="{{ '/rechnungen/neu/kunde' if unsaved else '/rechnungen/%d/kopf' % invoice.id }}"
+      {%- if not unsaved %} hx-post="/rechnungen/{{ invoice.id }}/kopf" hx-trigger="change"
+      hx-swap="none" hx-sync="this:queue all"{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <label>Kunde
-    <select name="customer_id" id="header-customer_id">
-      <option value="">– bitte wählen –</option>
-      {% for c in customers %}
-      <option value="{{ c.id }}" {% if header.customer_id == c.id|string %}selected{% endif %}>{{ c.name }}{% if c.company %} ({{ c.company }}){% endif %}</option>
-      {% endfor %}
-    </select>
+  <label class="span-2">Kunde
+    {% include "partials/invoice_header_customer.html" %}
     {{ err("customer_id") }}
   </label>
-  {% if customer_hint %}<p class="hint" role="status">Angaben prüfen: {{ customer_hint|join(" ") }} <a href="/kunden/{{ invoice.customer_id }}">Kunde bearbeiten</a></p>{% endif %}
-  <label>Lieferdatum (leer = Rechnungsdatum)
-    <input type="date" name="delivery_date" id="header-delivery_date" value="{{ header.delivery_date }}">
+  <label>Lieferdatum <span class="hint">(leer = Rechnungsdatum)</span>
+    <input type="date" name="delivery_date" id="header-delivery_date" value="{{ header.delivery_date }}"{{ off }}>
     {{ err("delivery_date") }}
   </label>
   <label>Zahlungsziel (Tage)
-    <input type="text" name="payment_days" id="header-payment_days" inputmode="numeric" value="{{ header.payment_days }}">
+    <input type="text" name="payment_days" id="header-payment_days" inputmode="numeric" value="{{ header.payment_days }}"{{ off }}>
     {{ err("payment_days") }}
   </label>
   <label>Versandart
-    <select name="shipping_method_id" id="header-shipping_method_id">
+    <select name="shipping_method_id" id="header-shipping_method_id"{{ off }}>
       <option value="">Kein Versand</option>
       {% for s in shipping_methods %}
       <option value="{{ s.id }}" {% if header.shipping_method_id == s.id|string %}selected{% endif %}>{{ s.name }} ({{ format_eur(s.price) }})</option>
@@ -38,6 +35,6 @@
     {% include "partials/invoice_header_amount.html" %}
     {{ err("shipping_amount") }}
   </label>
-  <button type="submit" class="primary">Kopfdaten speichern</button>
-  {% include "partials/invoice_header_status.html" %}
+  <noscript><button type="submit" class="primary">Kopfdaten speichern</button></noscript>
+  <div class="span-2">{% include "partials/invoice_header_status.html" %}</div>
 </form>

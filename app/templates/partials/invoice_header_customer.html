@@ -1,0 +1,9 @@
+{# Customer select of the draft header. Unsaved page: the first choice creates the draft. #}
+<select name="customer_id" id="header-customer_id"{% if errors.get("customer_id") %} aria-invalid="true"{% endif %} aria-describedby="header-err-customer_id"
+        {%- if unsaved %} hx-post="/rechnungen/neu/kunde" hx-trigger="change" hx-swap="none"{% endif %}
+        {%- if oob %} hx-swap-oob="true"{% endif %}>
+  <option value="">– bitte wählen –</option>
+  {% for c in customers %}
+  <option value="{{ c.id }}" {% if header.customer_id == c.id|string %}selected{% endif %}>{{ c.name }}{% if c.company %} ({{ c.company }}){% endif %}</option>
+  {% endfor %}
+</select>

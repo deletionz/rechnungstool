@@ -4,4 +4,9 @@
 <span id="header-err-{{ name }}" class="error" role="alert" hx-swap-oob="true">{{ errors.get(name, "") }}</span>
 {% endfor %}
 {% if shipping_changed %}{% include "partials/invoice_header_amount.html" %}{% endif %}
-{% include "partials/invoice_totals.html" %}
+{% if customer_changed %}
+{% include "partials/invoice_header_customer.html" %}
+{% include "partials/invoice_customer_hint.html" %}
+<div id="customer-hits" class="hits" aria-live="polite" hx-swap-oob="true"></div>
+{% endif %}
+{% if not unsaved %}{% include "partials/invoice_totals.html" %}{% endif %}

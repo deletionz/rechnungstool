@@ -188,9 +188,10 @@ def test_print_line_without_article_is_flagged(auth_client):
 
 
 def _new_draft(client) -> int:
-    r = client.post("/rechnungen/neu", follow_redirects=False)
-    assert r.status_code == 303, r.text
-    return int(r.headers["location"].rsplit("/", 1)[1])
+    """A stored draft. Since v2 "Neue Rechnung" creates no row by itself (the first customer
+    or line does, see test_invoice_editor_v2.py), so the draft is created directly."""
+    with SessionLocal() as db:
+        return create_draft(db, NOW).id
 
 
 def test_requires_login(client):

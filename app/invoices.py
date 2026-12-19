@@ -34,7 +34,7 @@ from app.models import (
 )
 from app.numbering import allocate_number
 from app.numbers import format_eur
-from app.pdf import InvoiceDocument, document_from_invoice, render_invoice_pdf, store_pdf
+from app.pdf import DocLine, InvoiceDocument, document_from_invoice, render_invoice_pdf, store_pdf
 from app.pricing import CalcParams, PriceResult, params_to_dict, profit_eur, result_to_dict
 from app.settings_service import default_shipping, get_settings
 from app.snapshot import build_company_snapshot, build_customer_snapshot
@@ -113,10 +113,14 @@ def _cent(value: Decimal) -> Decimal:
     return value.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
-def create_draft(db: Session, now: datetime) -> Invoice:
-    """New draft: payment term from the settings, shipping = default shipping method."""
+def new_draft(db: Session, now: datetime) -> Invoice:
+    """A draft with the defaults of a new invoice, NOT added to the session (no row yet).
+
+    Used for the unsaved "Neue Rechnung" page; `create_draft` stores it. Only plain columns are
+    set (no relationships), so nothing is cascaded into the session.
+    """
     shipping = default_shipping(db)
-    invoice = Invoice(
+    return Invoice(
         kind="invoice",
         status="draft",
         payment_days=get_settings(db).payment_days,
@@ -125,8 +129,20 @@ def create_draft(db: Session, now: datetime) -> Invoice:
         shipping_amount=_cent(shipping.price) if shipping else _ZERO,
         created_at=now,
     )
+
+
+def create_draft(db: Session, now: datetime, *, commit: bool = True) -> Invoice:
+    """New draft: payment term from the settings, shipping = default shipping method.
+
+    With `commit=False` the draft is only flushed (it gets its id), so a first action can be
+    committed together with it: no empty draft is left behind if that action fails.
+    """
+    invoice = new_draft(db, now)
     db.add(invoice)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return invoice
 
 
@@ -324,6 +340,52 @@ def draft_totals(db: Session, invoice: Invoice, client: "BambuddyClient | None")
         shipping=shipping,
         total=sum_lines + shipping,
         profit=sum((x.profit or _ZERO for x in priced), _ZERO),
+    )
+
+
+# ---- preview ----------------------------------------------------------------------------
+
+NO_CUSTOMER = "Kunde noch nicht gewählt"
+
+
+def preview_document(
+    db: Session, invoice: Invoice, client: "BambuddyClient | None", today: date
+) -> InvoiceDocument:
+    """The invoice document of a draft as it would look if finalized `today`.
+
+    Built only in memory: live prices (`draft_totals`), the current company data and customer,
+    no number (the template says it is given at finalizing). Nothing is flushed or committed:
+    autoflush is off while pricing, and fallback prices the pricing refreshed on articles are
+    discarded again, so the database and the session stay unchanged. Unpriced lines show 0.
+    """
+    with db.no_autoflush:
+        totals = draft_totals(db, invoice, client)
+        settings = db.get(AppSettings, 1) or AppSettings()
+        company = build_company_snapshot(settings)
+        customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
+    for obj in list(db.dirty):
+        db.expire(obj)  # e.g. refreshed article fallback prices: not this page's business
+    if customer is not None:
+        customer_data = build_customer_snapshot(customer)
+    else:
+        customer_data = dict.fromkeys(("company", "street", "zip_code", "city", "country"), "")
+        customer_data["name"] = NO_CUSTOMER
+    return InvoiceDocument(
+        kind="invoice",
+        number=None,
+        invoice_date=today,
+        delivery_date=invoice.delivery_date or today,
+        due_date=today + timedelta(days=invoice.payment_days or 0),
+        company=company,
+        customer=customer_data,
+        lines=[
+            DocLine(x.line.quantity, x.line.unit, x.line.description, x.unit_price or _ZERO,
+                    x.line_total or _ZERO)
+            for x in totals.lines
+        ],  # fmt: skip
+        shipping_name=invoice.shipping_name or "",
+        shipping_amount=totals.shipping,
+        total=totals.total,
     )
 
 
@@ -737,3 +799,4 @@ def copy_as_draft(db: Session, invoice_id: int, now: datetime) -> Invoice:
         db.rollback()
         raise
     return draft
+

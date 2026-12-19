@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<title>{{ "Stornorechnung" if doc.kind == "cancellation" else "Rechnung" }} {{ doc.number }}</title>
+<title>{{ "Stornorechnung" if doc.kind == "cancellation" else "Rechnung" }} {{ doc.number or "(Vorschau)" }}</title>
 <style>
   @page {
     size: A4;
@@ -32,6 +32,13 @@
   tr.total td { font-weight: bold; font-size: 11pt; border-top: 0.8pt solid #222; border-bottom: none; padding-top: 3mm; }
   .notes { margin-top: 8mm; }
   .notes p { margin: 1.5mm 0; }
+  /* Live preview in the browser (iframe): a white A4 sheet with the page margins. Print/PDF
+     (WeasyPrint) ignores screen rules. */
+  @media screen {
+    html { background: #fff; }
+    body { margin: 0; padding: 18mm 18mm 12mm; min-height: 297mm; }
+    .footer { margin-top: 14mm; width: auto; }
+  }
 </style>
 </head>
 <body>
@@ -53,7 +60,11 @@
 
 <div class="meta">
   <table>
+    {% if doc.number %}
     <tr><td>{{ "Stornonummer" if is_storno else "Rechnungsnummer" }}</td><td>{{ doc.number }}</td></tr>
+    {% else %}
+    <tr><td colspan="2">Rechnungsnummer wird beim Finalisieren vergeben</td></tr>
+    {% endif %}
     <tr><td>Rechnungsdatum</td><td>{{ doc.invoice_date|date_de }}</td></tr>
     {% if doc.delivery_date != doc.invoice_date %}
     <tr><td>Lieferdatum</td><td>{{ doc.delivery_date|date_de }}</td></tr>

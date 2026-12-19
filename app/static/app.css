@@ -556,3 +556,118 @@ summary { cursor: pointer; min-height: 44px; display: flex; align-items: center;
 .auth-card h1 { font-size: 1.25rem; }
 button.wide { width: 100%; }
 .no-sidebar .content:has(fieldset) { max-width: 44rem; }
+
+/* ---------- Invoice editor with live preview (Task 8) ---------- */
+
+.editor-header { margin-bottom: .75rem; }
+.editor-header .hint { flex-basis: 100%; margin: 0; }
+
+.header-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+.header-grid > label { min-width: 0; }
+.header-grid .span-2, .free-line .span-2 { grid-column: 1 / -1; }
+.free-line { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 1rem; }
+.free-line .span-2 > button { margin-top: 1rem; }
+@media (max-width: 767.98px) {
+  .header-grid, .free-line { grid-template-columns: 1fr; }
+}
+input:disabled, select:disabled { opacity: .7; cursor: not-allowed; }
+
+.live-search { margin-bottom: .25rem; }
+.live-search > label { margin-top: 0; }
+.hits:empty { display: none; }
+.hit-list { list-style: none; margin: .5rem 0 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.hit { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .35rem .35rem .35rem .75rem; border-bottom: 1px solid var(--line-soft); }
+.hit:last-child { border-bottom: 0; }
+.hit-text { min-width: 0; overflow-wrap: anywhere; }
+.hit-text .hint { display: block; margin: 0; font-size: .85rem; }
+.hit form { margin: 0; flex: none; }
+.hit-button { flex: none; margin: 0; }
+
+.invoice-line { background: var(--bg); padding: .85rem 1rem; }
+.invoice-line h3 { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+.invoice-line .line-status p { margin: .5rem 0 0; }
+.totals dl.calc .total-label, .totals dl.calc .total-value { color: var(--text); font-size: 1.1rem; padding-top: .35rem; border-top: 1px solid var(--line); }
+.finalize-row { margin: 1rem 0 0; }
+
+/* Tabs and bottom bar only below the two-column width */
+.editor-tabs { display: none; }
+.editor-bar { display: none; }
+
+.editor-grid { display: block; }
+.preview-pane { min-width: 0; }
+.preview-title { display: flex; gap: .4rem; align-items: baseline; }
+.preview-title .hint { margin: 0; font-weight: 400; }
+/* An A4 sheet (794 x 1123 CSS px) scaled to the column; --preview-scale is set by the editor
+   script (fallback: half size). The iframe keeps its own light print styles. */
+.preview-sheet {
+  --preview-scale: .5;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 210 / 297;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+}
+.preview-slot { position: absolute; inset: 0; }
+.preview-frame {
+  display: block;
+  width: 794px;
+  height: 1123px;
+  border: 0;
+  background: #fff;
+  transform: scale(var(--preview-scale));
+  transform-origin: 0 0;
+}
+
+@media (min-width: 1100px) {
+  .editor-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+  .preview-pane { position: sticky; top: 1rem; }
+}
+
+@media (max-width: 1099.98px) {
+  .js .editor-tabs {
+    display: flex;
+    gap: .25rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .editor-tabs [role="tab"] {
+    flex: 1 1 0;
+    margin: 0 0 -1px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+  }
+  .editor-tabs [role="tab"][aria-selected="true"] { color: var(--nav-active); border-bottom-color: var(--nav-active); }
+  .js .editor[data-view="edit"] #pane-preview,
+  .js .editor[data-view="preview"] #pane-edit { display: none; }
+  .no-js .preview-pane { margin-top: 1.5rem; }
+
+  .editor { padding-bottom: 4.5rem; }
+  .editor-bar {
+    position: fixed;
+    z-index: 20;
+    left: var(--sidebar-w);
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .6rem 1rem;
+    padding-bottom: calc(.6rem + env(safe-area-inset-bottom, 0px));
+    background: var(--sidebar);
+    border-top: 1px solid var(--line);
+  }
+  .editor-bar-sums { display: flex; flex-wrap: wrap; gap: 0 .75rem; align-items: baseline; font-variant-numeric: tabular-nums; min-width: 0; }
+  .editor-bar-sums strong { font-size: 1.1rem; }
+  .editor-bar-profit { color: var(--positive); font-size: .9rem; }
+  .editor-bar .button, .editor-bar button { margin: 0; flex: none; }
+}
+@media (max-width: 767.98px) {
+  .editor-bar { left: 0; }
+}

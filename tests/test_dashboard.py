@@ -25,7 +25,7 @@ def test_dashboard_empty(auth_client):
     r = auth_client.get("/")
     assert r.status_code == 200
     assert "Neue Rechnung" in r.text and "Neuer Artikel" in r.text
-    assert 'action="/rechnungen/neu"' in r.text
+    assert 'href="/rechnungen/neu"' in r.text  # a link since v2: GET shows the unsaved editor
     assert 'href="/artikel/neu"' in r.text
 
 

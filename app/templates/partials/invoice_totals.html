@@ -2,9 +2,10 @@
   <dl class="calc">
     <dt>Positionen</dt><dd>{{ format_eur(totals.total - totals.shipping) }}</dd>
     <dt>Versand{% if invoice.shipping_name %} ({{ invoice.shipping_name }}){% endif %}</dt><dd>{{ format_eur(totals.shipping) }}</dd>
-    <dt>Summe</dt><dd><strong>{{ format_eur(totals.total) }}</strong></dd>
-    <dt>Gewinn (nur intern)</dt><dd>{{ format_eur(totals.profit) }}</dd>
+    <dt class="total-label">Summe</dt><dd class="total-value"><strong>{{ format_eur(totals.total) }}</strong></dd>
+    <dt>Gewinn (nur intern)</dt><dd class="positive">{{ format_eur(totals.profit) }}</dd>
   </dl>
   {% if totals.has_problems %}<p class="error" role="alert">Mindestens eine Position hat keinen Preis und zählt mit 0 €.</p>{% endif %}
   <p class="hint">Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.</p>
 </div>
+{% if oob %}{% include "partials/invoice_bar.html" %}{% endif %}

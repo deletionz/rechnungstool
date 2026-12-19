@@ -1,86 +1,171 @@
 {% extends "base.html" %}
-{% block title %}Rechnungsentwurf – Rechnungstool{% endblock %}
+{% import "macros.html" as m %}
+{% block title %}{{ "Neue Rechnung" if unsaved else "Rechnungsentwurf" }} – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Rechnungsentwurf</h1>
-{% if bambuddy_note %}<p class="hint" role="status">{{ bambuddy_note }}</p>{% endif %}
-{% if update_hint %}
-<section class="card" role="status">
-  <p>Die Position wurde hinzugefügt. Bambuddy meldet für „{{ update_hint.article.name }}“ andere Werte
-     als im Produkt gespeichert: <strong>{{ update_hint.grams }} g</strong> und
-     <strong>{{ update_hint.minutes }} Minuten</strong> (Produkt: {{ update_hint.old_grams }} g,
-     {{ update_hint.old_minutes }} Minuten).</p>
-  <form method="post" action="/artikel/{{ update_hint.article.id }}/bambuddy-aktualisieren">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="archiv" value="{{ update_hint.archive_id }}">
-    <input type="hidden" name="rechnung" value="{{ invoice.id }}">
-    <button type="submit" class="primary">am Produkt aktualisieren</button>
-  </form>
-</section>
-{% endif %}
+<div class="editor" data-editor data-view="edit">
+<div class="page-header editor-header">
+  <h1>Rechnungsentwurf</h1>
+  {% if unsaved %}<p class="hint">Noch nicht gespeichert – wird angelegt, sobald du einen Kunden oder eine Position wählst.</p>{% endif %}
+</div>
 
-<section class="card">
-  {% with oob=False %}{% include "partials/invoice_header.html" %}{% endwith %}
-</section>
+<div class="editor-tabs" role="tablist" aria-label="Ansicht">
+  <button type="button" role="tab" id="tab-edit" aria-selected="true" aria-controls="pane-edit" data-editor-tab="edit">Bearbeiten</button>
+  <button type="button" role="tab" id="tab-preview" aria-selected="false" aria-controls="pane-preview" tabindex="-1" data-editor-tab="preview">Vorschau</button>
+</div>
 
-<h2>Positionen</h2>
-{% if not totals.lines %}<p class="hint">Noch keine Positionen.</p>{% endif %}
-{% for row in totals.lines %}{% include "partials/invoice_line.html" %}{% endfor %}
-
-<section class="card">
-  <h3>Artikel hinzufügen</h3>
-  <form method="post" action="/rechnungen/{{ invoice.id }}/positionen/artikel">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Artikel
-      <select name="article_id">
-        <option value="">– bitte wählen –</option>
-        {% for a in articles %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
-      </select>
-      {% if errors.get("article_id") %}<span class="error" role="alert">{{ errors["article_id"] }}</span>{% endif %}
-    </label>
-    <label>Menge
-      <input type="text" name="quantity" inputmode="numeric" value="1">
-      {% if errors.get("article_quantity") %}<span class="error" role="alert">{{ errors["article_quantity"] }}</span>{% endif %}
-    </label>
-    <button type="submit" class="primary">Hinzufügen</button>
-  </form>
-  {% if bambuddy_enabled %}
-  <p><a class="button" href="/bambuddy/archive?rechnung={{ invoice.id }}">Aus Bambuddy</a></p>
+<div class="editor-grid">
+<div class="editor-pane" id="pane-edit" role="tabpanel" aria-labelledby="tab-edit">
+  {% if bambuddy_note %}<p class="notice" role="status">{{ bambuddy_note }}</p>{% endif %}
+  {% if update_hint %}
+  <section class="card" role="status">
+    <p>Die Position wurde hinzugefügt. Bambuddy meldet für „{{ update_hint.article.name }}“ andere Werte
+       als im Produkt gespeichert: <strong>{{ update_hint.grams }} g</strong> und
+       <strong>{{ update_hint.minutes }} Minuten</strong> (Produkt: {{ update_hint.old_grams }} g,
+       {{ update_hint.old_minutes }} Minuten).</p>
+    <form method="post" action="/artikel/{{ update_hint.article.id }}/bambuddy-aktualisieren">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="archiv" value="{{ update_hint.archive_id }}">
+      <input type="hidden" name="rechnung" value="{{ invoice.id }}">
+      <button type="submit" class="primary">am Produkt aktualisieren</button>
+    </form>
+  </section>
   {% endif %}
-</section>
 
-<section class="card">
-  <h3>Freie Position hinzufügen</h3>
-  {% set fe = errors.get("free", {}) %}
-  <form method="post" action="/rechnungen/{{ invoice.id }}/positionen/frei">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Beschreibung
-      <input type="text" name="description" maxlength="200" value="{{ add_values.get('description', '') }}">
-      {% if fe.get("description") %}<span class="error" role="alert">{{ fe["description"] }}</span>{% endif %}
-    </label>
-    <label>Menge
-      <input type="text" name="quantity" inputmode="numeric" value="{{ add_values.get('quantity', '1') }}">
-      {% if fe.get("quantity") %}<span class="error" role="alert">{{ fe["quantity"] }}</span>{% endif %}
-    </label>
-    <label>Einheit
-      <select name="unit">
-        {% for u in units %}<option value="{{ u }}" {% if add_values.get("unit") == u %}selected{% endif %}>{{ u }}</option>{% endfor %}
-      </select>
-      {% if fe.get("unit") %}<span class="error" role="alert">{{ fe["unit"] }}</span>{% endif %}
-    </label>
-    <label>Preis je Einheit (€)
-      <input type="text" name="unit_price" inputmode="decimal" value="{{ add_values.get('unit_price', '') }}">
-      {% if fe.get("unit_price") %}<span class="error" role="alert">{{ fe["unit_price"] }}</span>{% endif %}
-    </label>
-    <button type="submit" class="primary">Hinzufügen</button>
-  </form>
-</section>
+  <section class="card" aria-labelledby="h-head">
+    <h2 id="h-head">Kunde und Versand</h2>
+    <div class="live-search">
+      <label class="field" for="customer-search">Kunde suchen</label>
+      <input type="search" id="customer-search" name="q" maxlength="100" autocomplete="off"
+             placeholder="Firma, Name oder Ort …" aria-controls="customer-hits"
+             hx-get="/kunden/suche" hx-vals='{{ {"rechnung": "" if unsaved else invoice.id|string}|tojson }}'
+             hx-trigger="input changed delay:250ms, search" hx-target="#customer-hits" hx-sync="this:replace">
+      <div id="customer-hits" class="hits" aria-live="polite"></div>
+    </div>
+    {% with oob=False %}{% include "partials/invoice_header.html" %}{% endwith %}
+    {% with oob=False %}{% include "partials/invoice_customer_hint.html" %}{% endwith %}
+  </section>
 
-<section class="card">
-  <h2>Summen</h2>
-  {% include "partials/invoice_totals.html" %}
-</section>
+  <section class="card" aria-labelledby="h-lines">
+    <h2 id="h-lines">Positionen</h2>
+    {% if not totals.lines %}<p class="hint">Noch keine Positionen.</p>{% endif %}
+    {% for row in totals.lines %}{% include "partials/invoice_line.html" %}{% endfor %}
+  </section>
 
-<p><a class="button primary" href="/rechnungen/{{ invoice.id }}/finalisieren">Rechnung finalisieren …</a></p>
+  <section class="card" aria-labelledby="h-add">
+    <h2 id="h-add">Position hinzufügen</h2>
+    <div class="live-search">
+      <label class="field" for="article-search">Artikel suchen</label>
+      <input type="search" id="article-search" name="q" maxlength="100" autocomplete="off"
+             placeholder="Artikelname …" aria-controls="article-hits"
+             hx-get="{{ base_url }}/artikelsuche" hx-trigger="load, input changed delay:250ms, search"
+             hx-target="#article-hits" hx-sync="this:replace">
+      <div id="article-hits" class="hits" aria-live="polite"></div>
+    </div>
+    {% if errors.get("article_id") %}<p class="error" role="alert">{{ errors["article_id"] }}</p>{% endif %}
+    {% if errors.get("article_quantity") %}<p class="error" role="alert">{{ errors["article_quantity"] }}</p>{% endif %}
+    <noscript>
+      <form method="post" action="{{ base_url }}/positionen/artikel" class="row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Artikel
+          <select name="article_id">
+            <option value="">– bitte wählen –</option>
+            {% for a in articles %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Menge <input type="text" name="quantity" inputmode="numeric" value="1"></label>
+        <button type="submit" class="primary">Hinzufügen</button>
+      </form>
+    </noscript>
+    {% if bambuddy_enabled and not unsaved %}
+    <p><a class="button" href="/bambuddy/archive?rechnung={{ invoice.id }}">Aus Bambuddy</a></p>
+    {% endif %}
 
-<p><a href="/rechnungen">Zurück zur Liste</a> · <a href="/rechnungen/{{ invoice.id }}/loeschen">Entwurf löschen</a></p>
+    {% set fe = errors.get("free", {}) %}
+    <details{% if fe %} open{% endif %}>
+      <summary>Freie Position</summary>
+      <form method="post" action="{{ base_url }}/positionen/frei" class="free-line">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="span-2">Beschreibung
+          <input type="text" name="description" maxlength="200" value="{{ add_values.get('description', '') }}">
+          {% if fe.get("description") %}<span class="error" role="alert">{{ fe["description"] }}</span>{% endif %}
+        </label>
+        <label>Menge
+          <input type="text" name="quantity" inputmode="numeric" value="{{ add_values.get('quantity', '1') }}">
+          {% if fe.get("quantity") %}<span class="error" role="alert">{{ fe["quantity"] }}</span>{% endif %}
+        </label>
+        <label>Einheit
+          <select name="unit">
+            {% for u in units %}<option value="{{ u }}" {% if add_values.get("unit") == u %}selected{% endif %}>{{ u }}</option>{% endfor %}
+          </select>
+          {% if fe.get("unit") %}<span class="error" role="alert">{{ fe["unit"] }}</span>{% endif %}
+        </label>
+        <label>Preis je Einheit (€)
+          <input type="text" name="unit_price" inputmode="decimal" value="{{ add_values.get('unit_price', '') }}">
+          {% if fe.get("unit_price") %}<span class="error" role="alert">{{ fe["unit_price"] }}</span>{% endif %}
+        </label>
+        <div class="span-2"><button type="submit" class="primary">Hinzufügen</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="h-sum">
+    <h2 id="h-sum">Summen</h2>
+    {% include "partials/invoice_totals.html" %}
+    <p class="finalize-row">
+      {% if unsaved %}<button type="button" class="primary" disabled>Rechnung finalisieren …</button>
+      {% else %}<a class="button primary" href="/rechnungen/{{ invoice.id }}/finalisieren">Rechnung finalisieren …</a>{% endif %}
+    </p>
+  </section>
+
+  <p><a href="/rechnungen">Zurück zur Liste</a>{% if not unsaved %} · <a href="/rechnungen/{{ invoice.id }}/loeschen">Entwurf löschen</a>{% endif %}</p>
+</div>
+
+<aside class="editor-pane preview-pane" id="pane-preview" role="tabpanel" aria-labelledby="tab-preview">
+  <h2 class="preview-title">Vorschau <span class="hint">(live)</span></h2>
+  <div class="preview-sheet" data-preview-sheet>
+    <div id="preview" class="preview-slot" hx-get="{{ base_url }}/vorschau" hx-trigger="load, invoice-saved from:body"
+         hx-swap="innerHTML" hx-sync="this:replace"></div>
+  </div>
+  <noscript><p class="hint">Die Vorschau braucht JavaScript.</p></noscript>
+</aside>
+</div>
+
+{% with oob=False %}{% include "partials/invoice_bar.html" %}{% endwith %}
+</div>
+
+<script>
+  (function () {
+    var editor = document.querySelector("[data-editor]");
+    var tabs = Array.prototype.slice.call(editor.querySelectorAll("[data-editor-tab]"));
+    function show(tab, focus) {
+      editor.setAttribute("data-view", tab.getAttribute("data-editor-tab"));
+      tabs.forEach(function (t) {
+        var on = t === tab;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+      });
+      if (focus) { tab.focus(); }
+    }
+    tabs.forEach(function (tab, i) {
+      tab.addEventListener("click", function () { show(tab, false); });
+      tab.addEventListener("keydown", function (event) {
+        var next = null;
+        if (event.key === "ArrowRight") { next = tabs[(i + 1) % tabs.length]; }
+        if (event.key === "ArrowLeft") { next = tabs[(i - 1 + tabs.length) % tabs.length]; }
+        if (event.key === "Home") { next = tabs[0]; }
+        if (event.key === "End") { next = tabs[tabs.length - 1]; }
+        if (next) { event.preventDefault(); show(next, true); }
+      });
+    });
+    // Scale the 210 mm wide sheet (794 CSS px) to the width of its column.
+    var sheet = editor.querySelector("[data-preview-sheet]");
+    function scale() {
+      var width = sheet.clientWidth;
+      if (width > 0) { sheet.style.setProperty("--preview-scale", String(width / 794)); }
+    }
+    if (window.ResizeObserver) { new ResizeObserver(scale).observe(sheet); }
+    window.addEventListener("resize", scale);
+    scale();
+  })();
+</script>
 {% endblock %}

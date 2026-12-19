@@ -3,10 +3,7 @@
 {% block title %}Rechnungen – Rechnungstool{% endblock %}
 {% block content %}
 {% call m.page_header("Rechnungen") %}
-  <form method="post" action="/rechnungen/neu">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="primary">{{ m.icon("plus") }}<span>Neue Rechnung</span></button>
-  </form>
+  <a class="button primary" href="/rechnungen/neu">{{ m.icon("plus") }}<span>Neue Rechnung</span></a>
 {% endcall %}
 <section class="card">
   {% call m.search_form("/rechnungen", q, label="Suche (Nummer, Kunde oder Datum)") %}
