@@ -319,3 +319,20 @@ def test_finalize_company_error_shows_settings_link_only_then(auth_client, make_
         db.commit()
     r = auth_client.post(f"/rechnungen/{iid}/finalisieren", data={"expected_total": "10.00"})
     assert r.status_code == 422 and "Zu den Einstellungen" in r.text
+
+
+def test_confirm_page_shows_company_problem_immediately(auth_client, make_draft):
+    with SessionLocal() as db:
+        get_settings(db).street = "."
+        db.commit()
+    iid = make_draft()
+    r = auth_client.get(f"/rechnungen/{iid}/finalisieren")
+    assert r.status_code == 200
+    assert "Firmendaten unvollständig" in r.text and "Zu den Einstellungen" in r.text
+    assert "Jetzt finalisieren" not in r.text
+
+
+def test_confirm_page_with_good_company_data_offers_finalize(auth_client, make_draft):
+    iid = make_draft()
+    r = auth_client.get(f"/rechnungen/{iid}/finalisieren")
+    assert "Jetzt finalisieren" in r.text and "Zu den Einstellungen" not in r.text

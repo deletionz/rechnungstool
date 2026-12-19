@@ -62,7 +62,8 @@ from app.numbers import (
 )
 from app.search import clean_query, matches
 from app.templating import render, render_results
-from app.validation import customer_problems
+from app.settings_service import get_settings
+from app.validation import company_problems, customer_problems
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -594,6 +595,13 @@ def invoice_finalize_confirm(
     invoice = _get_invoice(db, invoice_id)
     if invoice.status != "draft":
         return RedirectResponse(f"/rechnungen/{invoice.id}", status_code=303)
+    problems = company_problems(get_settings(db))
+    if problems:  # tell right away instead of after the click
+        return _confirm_page(
+            request, user, db, invoice, client, company_error=True,
+            error="Firmendaten unvollständig: " + " ".join(problems)
+            + " – bitte in den Einstellungen korrigieren.",
+        )  # fmt: skip
     return _confirm_page(request, user, db, invoice, client)
 
 

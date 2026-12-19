@@ -18,7 +18,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {# the confirmed total: finalizing refuses if the price changed in the meantime #}
     <input type="hidden" name="expected_total" value="{{ totals.total }}">
-    <button type="submit" class="primary">Jetzt finalisieren</button>
+    {% if not company_error %}<button type="submit" class="primary">Jetzt finalisieren</button>{% endif %}
     <a class="button" href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
   </form>
 </section>
