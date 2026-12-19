@@ -102,6 +102,14 @@ def lock_for_write(session: Session) -> None:
         conn.exec_driver_sql("BEGIN IMMEDIATE")
 
 
+def holds_write_lock(session: Session) -> bool:
+    """True when the session's transaction has written (or ran `lock_for_write`), i.e. holds
+    SQLite's write lock: another connection that writes now would wait for it."""
+    if not session.in_transaction():
+        return False
+    return session.connection().info.get(_PENDING_BEGIN) is False
+
+
 def get_db() -> Iterator[Session]:
     with SessionLocal() as session:
         yield session

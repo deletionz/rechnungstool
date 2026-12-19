@@ -8,10 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 import respx
+from markupsafe import escape
 from sqlalchemy import select
 
 from app.bambuddy import BambuddyClient
 from app.db import SessionLocal
+from app.filament_sorts import sort_key
 from app.filaments import article_price
 from app.invoices import add_line_from_article, draft_totals
 from app.models import (
@@ -19,8 +21,8 @@ from app.models import (
     Article,
     Customer,
     Invoice,
+    FilamentSort,
     InvoiceLine,
-    LocalFilament,
     allow_finalize,
 )
 from app.numbers import format_eur
@@ -53,24 +55,38 @@ def configured(auth_client):
     return auth_client
 
 
+SPOOLS = "/api/v1/inventory/spools"
+PLA_KEY = sort_key("Musterfila", "PLA", "", "Weiß")  # 22,90 in spools_pricing.json
+PETG_KEY = sort_key("Musterfila", "PETG", "", "Grau")  # 26,00
+TPU_KEY = sort_key("Musterfila", "TPU", "", "Rot")  # no price
+
+
 @pytest.fixture
-def catalog(mock):
-    return mock.get("/api/v1/filament-catalog/").respond(json=fixture("filament_catalog.json"))
+def spools(mock):
+    return mock.get(SPOOLS).respond(json=fixture("spools_pricing.json"))
 
 
-def _local_filament(price="20") -> int:
+def _local_sort(price="20", material="PLA Lokal") -> str:
+    """A local sort (as migrated from a v1 local filament); returns its key."""
     with SessionLocal() as db:
-        fil = LocalFilament(name="PLA Lokal", price_per_kg=D(price), is_default=True)
-        db.add(fil)
+        key = sort_key("", material, "", "")
+        db.add(FilamentSort(key=key, source="local", material=material, price_per_kg=D(price)))
         db.commit()
-        return fil.id
+        return key
+
+
+def _expire_sorts() -> None:
+    """As if the last spool sync were longer ago than five minutes."""
+    with SessionLocal() as db:
+        get_settings(db).filament_synced_at = None
+        db.commit()
 
 
 def _article(**over) -> int:
     fields = dict(
         kind="print", name="Muster-Vase", unit="Stück", grams=D("42.5"), print_minutes=120,
-        labor_minutes=0, pieces_per_plate=4, filament_source="bambuddy", filament_ref="7",
-        filament_name="Muster PLA Weiß", filament_price_per_kg=D("18"), rounding_enabled=True,
+        labor_minutes=0, pieces_per_plate=4, filament_source="sort", filament_ref=PLA_KEY,
+        filament_name="Musterfila PLA Weiß", filament_price_per_kg=D("18"), rounding_enabled=True,
     )  # fmt: skip
     fields.update(over)
     with SessionLocal() as db:
@@ -80,9 +96,9 @@ def _article(**over) -> int:
         return art.id
 
 
-def _pricey_article() -> int:
+def _pricey_article(**over) -> int:
     """A article whose price visibly depends on the filament price per kg."""
-    return _article(grams=D("500"), pieces_per_plate=1)
+    return _article(**{"grams": D("500"), "pieces_per_plate": 1, **over})
 
 
 def _open_invoice() -> int:
@@ -123,7 +139,7 @@ def _new_form(iid, **over) -> dict:
     data = {
         "kind": "print", "name": "Muster-Vase", "unit": "Stück", "grams": "42,5",
         "print_minutes": "120", "labor_minutes": "0", "pieces_per_plate": "4",
-        "filament": "bambuddy:7", "content_hash": HASH, "rechnung": str(iid),
+        "filament": f"sort:{PLA_KEY}", "content_hash": HASH, "rechnung": str(iid),
     }
     data.update(over)
     return data
@@ -243,12 +259,12 @@ def test_button_shown_with_config(configured, make_draft):
 
 
 def test_draft_page_loads_when_bambuddy_down(configured, mock, make_draft):
-    _local_filament()
+    _local_sort()
     iid = make_draft()
     for _ in range(3):  # several lines of the same Bambuddy filament
         _line(iid, _article())
     fallback = _total(iid, None)
-    route = mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.TimeoutException("hängt"))
+    route = mock.get(SPOOLS).mock(side_effect=httpx.TimeoutException("hängt"))
     started = time.monotonic()
     r = configured.get(f"/rechnungen/{iid}")
     assert time.monotonic() - started < 6
@@ -262,12 +278,12 @@ def test_draft_page_loads_when_bambuddy_down(configured, mock, make_draft):
 def test_draft_page_wrong_key_shows_hint_not_500(configured, mock, make_draft):
     iid = make_draft()
     _line(iid, _article())
-    mock.get("/api/v1/filament-catalog/").respond(401)
+    mock.get(SPOOLS).respond(401)
     r = configured.get(f"/rechnungen/{iid}")
     assert r.status_code == 200 and "API-Key" in r.text and KEY not in r.text
 
 
-def test_draft_line_update_partial_uses_bambuddy_price(configured, catalog, make_draft):
+def test_draft_line_update_partial_uses_bambuddy_price(configured, spools, make_draft):
     iid = make_draft()
     _line(iid, _article())
     line_id = _lines(iid)[0].id
@@ -275,55 +291,100 @@ def test_draft_line_update_partial_uses_bambuddy_price(configured, catalog, make
         f"/rechnungen/{iid}/positionen/{line_id}",
         data={"description": "Muster-Vase", "quantity": "2"},
     )
-    assert r.status_code == 200 and catalog.called
+    assert r.status_code == 200 and spools.called
+    assert format_eur(_total(iid, None)) in r.text  # synced sort price, now in the database
 
 
-def test_draft_uses_bambuddy_price_when_available(configured, catalog, make_draft):
+def test_draft_uses_bambuddy_price_when_available(configured, spools, make_draft):
     iid = make_draft()
     _line(iid, _pricey_article())
+    fallback = _total(iid, None)  # not synced yet: stored 18
     live = _total(iid, BambuddyClient(BASE, KEY))
-    assert live != _total(iid, None)  # catalog price 22,90 vs stored 18
+    assert live != fallback  # sort price 22,90
     assert format_eur(live) in configured.get(f"/rechnungen/{iid}").text
 
 
-def test_confirm_price_equals_frozen_price(auth_client, configured, catalog, make_draft):
-    from tests.test_finalize import Recorder  # fake PDF renderer
-
-    configured.app.state.pdf_renderer = Recorder()
+def _customer() -> int:
     with SessionLocal() as db:
         cust = Customer(name="Erika Mustermann", street="Musterweg 1", zip_code="12345", city="Musterstadt")
         db.add(cust)
         db.commit()
-        cid = cust.id
-    iid = make_draft(customer_id=cid)
+        return cust.id
+
+
+def test_confirmed_total_equals_frozen_with_sorts(configured, spools, make_draft):
+    from tests.test_finalize import Recorder  # fake PDF renderer
+
+    configured.app.state.pdf_renderer = Recorder()
+    iid = make_draft(customer_id=_customer())
     _line(iid, _pricey_article())
-    expected = _total(iid, BambuddyClient(BASE, KEY))
-    assert expected != _total(iid, None)
-    confirm = configured.get(f"/rechnungen/{iid}/finalisieren")
+    fallback = _total(iid, None)  # nothing synced yet: stored 18
+    confirm = configured.get(f"/rechnungen/{iid}/finalisieren")  # syncs the sorts (22,90)
+    expected = _total(iid, None)
+    assert expected != fallback
     assert confirm.status_code == 200 and format_eur(expected) in confirm.text
-    r = configured.post(f"/rechnungen/{iid}/finalisieren", follow_redirects=False)
-    assert r.status_code == 303
+    assert f'name="expected_total" value="{expected}"' in confirm.text
+    _expire_sorts()  # a later sync before the lock gives the same price: no PriceChanged
+    r = configured.post(f"/rechnungen/{iid}/finalisieren", data={"expected_total": str(expected)},
+                        follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303 and r.headers["location"] == f"/rechnungen/{iid}"
     with SessionLocal() as db:
         inv = db.get(Invoice, iid)
         assert inv.status == "open" and inv.total == expected
+        (line,) = inv.lines
+        assert line.calc_snapshot["params"]["filament_price_per_kg"] == "22.9"
     # the frozen price keeps showing on the invoice, with Bambuddy gone
-    catalog.mock(side_effect=httpx.ConnectError("down"))
+    spools.mock(side_effect=httpx.ConnectError("down"))
     assert format_eur(expected) in configured.get(f"/rechnungen/{iid}").text
+
+
+def test_sort_price_change_between_confirm_and_click_is_caught(configured, mock, make_draft):
+    from tests.test_finalize import Recorder
+
+    configured.app.state.pdf_renderer = Recorder()
+    route = mock.get(SPOOLS).respond(json=fixture("spools_pricing.json"))
+    iid = make_draft(customer_id=_customer())
+    _line(iid, _pricey_article())
+    configured.get(f"/rechnungen/{iid}/finalisieren")
+    shown = _total(iid, None)
+    dearer = [{**sp, "cost_per_kg": 30} if sp["id"] == 7 else sp for sp in fixture("spools_pricing.json")]
+    route.respond(json=dearer)
+    _expire_sorts()
+    r = configured.post(f"/rechnungen/{iid}/finalisieren", data={"expected_total": str(shown)},
+                        follow_redirects=False)  # fmt: skip
+    assert r.status_code != 303  # confirm page again with the new total, nothing finalized
+    with SessionLocal() as db:
+        assert db.get(Invoice, iid).status == "draft"
+    assert format_eur(_total(iid, None)) in r.text and _total(iid, None) != shown
+
+
+def test_sort_price_change_reaches_draft_live(configured, mock, make_draft):
+    route = mock.get(SPOOLS).respond(json=fixture("spools_pricing.json"))
+    iid = make_draft()
+    _line(iid, _pricey_article())
+    first = configured.get(f"/rechnungen/{iid}")
+    old = _total(iid, None)
+    assert format_eur(old) in first.text
+    dearer = [{**sp, "cost_per_kg": 30} if sp["id"] == 7 else sp for sp in fixture("spools_pricing.json")]
+    route.respond(json=dearer)
+    configured.get(f"/rechnungen/{iid}")  # within five minutes: no new request
+    assert route.call_count == 1 and _total(iid, None) == old
+    _expire_sorts()
+    page = configured.get(f"/rechnungen/{iid}")
+    new = _total(iid, None)
+    assert route.call_count == 2 and new != old and format_eur(new) in page.text
+    with SessionLocal() as db:
+        assert db.scalars(select(Article)).one().filament_price_per_kg == D("30")
 
 
 def test_finalize_works_with_bambuddy_down(configured, mock, make_draft):
     from tests.test_finalize import Recorder
 
     configured.app.state.pdf_renderer = Recorder()
-    with SessionLocal() as db:
-        cust = Customer(name="Erika Mustermann")
-        db.add(cust)
-        db.commit()
-        cid = cust.id
-    iid = make_draft(customer_id=cid)
+    iid = make_draft(customer_id=_customer())
     _line(iid, _article())
     fallback = _total(iid, None)
-    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
+    mock.get(SPOOLS).mock(side_effect=httpx.ConnectError("down"))
     r = configured.post(f"/rechnungen/{iid}/finalisieren", follow_redirects=False)
     assert r.status_code == 303
     with SessionLocal() as db:
@@ -333,35 +394,76 @@ def test_finalize_works_with_bambuddy_down(configured, mock, make_draft):
 # ---- articles -----------------------------------------------------------------------------
 
 
-def test_article_list_and_form_use_catalog(configured, catalog):
-    _local_filament()
+def _val(key: str) -> str:
+    """The option value as it appears in the HTML (escaped like Jinja does)."""
+    return str(escape(f"sort:{key}"))
+
+
+def test_article_list_and_form_use_sorts(configured, spools):
+    local = _local_sort()
     aid = _pricey_article()
     with SessionLocal() as db:
         fallback = article_price(db, db.get(Article, aid), None).unit_price
         expected = article_price(db, db.get(Article, aid), BambuddyClient(BASE, KEY)).unit_price
         assert expected != fallback
     assert format_eur(expected) in configured.get("/artikel").text
-    form = configured.get("/artikel/neu")
-    assert 'value="bambuddy:7"' in form.text and 'value="bambuddy:8"' in form.text
-    assert 'value="bambuddy:9"' not in form.text  # no price -> not selectable
+    form = configured.get("/artikel/neu").text
+    assert '<optgroup label="Bambuddy">' in form and '<optgroup label="Lokal">' in form
+    assert f'value="{_val(PLA_KEY)}"' in form and f'value="{_val(PETG_KEY)}"' in form
+    assert f'value="{_val(local)}"' in form
+    assert "22,90 €/kg" in form
+    tpu = form.split(f'value="{_val(TPU_KEY)}"')[1].split("</option>")[0]
+    assert "disabled" in tpu and "ohne Preis" in tpu  # no price -> not selectable
 
 
-def test_article_edit_keeps_bambuddy_filament_when_down(configured, mock):
-    _local_filament()
+def test_article_edit_keeps_sort_when_bambuddy_down(configured, mock):
+    _local_sort()
     aid = _article()
-    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
+    mock.get(SPOOLS).mock(side_effect=httpx.ConnectError("down"))
     r = configured.get(f"/artikel/{aid}/bearbeiten")
     assert r.status_code == 200
-    assert "lokale Filamentliste wird verwendet" in r.text
-    assert 'value="bambuddy:7" selected' in r.text  # stored selection survives
+    assert "Bambuddy" in r.text and KEY not in r.text  # the sync failure is named
+    assert f'value="{_val(PLA_KEY)}" selected' in r.text  # stored selection survives
+    assert "Filament neu zuordnen" not in r.text
 
 
-def test_article_calc_partial_with_bambuddy_filament(configured, catalog):
+def test_article_calc_partial_with_sort(configured, spools):
+    configured.get("/artikel/neu")  # syncs the sorts
     r = configured.post("/artikel/calc", data={
         "kind": "print", "name": "X", "unit": "Stück", "grams": "100", "print_minutes": "60",
-        "labor_minutes": "0", "pieces_per_plate": "1", "filament": "bambuddy:7",
+        "labor_minutes": "0", "pieces_per_plate": "1", "filament": f"sort:{PLA_KEY}",
     })
     assert r.status_code == 200 and "Stückpreis (gerundet)" in r.text and "error" not in r.text
+
+
+def test_legacy_catalog_article_uses_fallback_and_shows_reassign_hint(configured, spools):
+    aid = _pricey_article(filament_source="bambuddy", filament_ref="7")  # v1 catalog reference
+    with SessionLocal() as db:
+        fallback = article_price(db, db.get(Article, aid), None).unit_price
+    listing = configured.get("/artikel").text
+    assert format_eur(fallback) in listing and "Filament neu zuordnen" in listing  # synced, still 18
+    with SessionLocal() as db:
+        art = db.get(Article, aid)
+        assert art.filament_price_per_kg == D("18") and art.needs_filament_reassign
+    page = configured.get(f"/artikel/{aid}/bearbeiten").text
+    assert "Filament neu zuordnen" in page
+    assert 'value="bambuddy:7" selected' in page  # kept selectable: saving unchanged works
+    data = {"kind": "print", "name": "Vase", "unit": "Stück", "grams": "500", "print_minutes": "120",
+            "labor_minutes": "0", "pieces_per_plate": "1", "filament": "bambuddy:7"}  # fmt: skip
+    assert configured.post(f"/artikel/{aid}", data=data, follow_redirects=False).status_code == 303
+    with SessionLocal() as db:
+        assert db.get(Article, aid).filament_price_per_kg == D("18")
+    # a new article cannot pick a legacy reference
+    assert configured.post("/artikel", data=data).status_code == 422
+    # reassigning to a sort clears the hint and prices live
+    r = configured.post(f"/artikel/{aid}", data={**data, "filament": f"sort:{PLA_KEY}"},
+                        follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303
+    with SessionLocal() as db:
+        art = db.get(Article, aid)
+        assert (art.filament_source, art.filament_ref) == ("sort", PLA_KEY)
+        assert art.filament_price_per_kg == D("22.9") and not art.needs_filament_reassign
+    assert "Filament neu zuordnen" not in configured.get(f"/artikel/{aid}/bearbeiten").text
 
 
 # ---- import: existing product -------------------------------------------------------------
@@ -493,14 +595,16 @@ def test_import_unknown_hash_redirects_to_import_form(configured, mock, make_dra
         assert db.scalars(select(Article)).first() is None  # nothing created yet
 
 
-def test_import_form_is_prefilled_with_matched_filament(configured, mock, catalog, make_draft):
-    _mock_archives(mock)
-    _local_filament()
+def test_import_preselects_sort_by_material_and_color(configured, mock, spools, make_draft):
+    _mock_archives(mock, {102: {"filament_type": "pla", "filament_color": "schwarz"}})
+    _local_sort()
     iid = make_draft()
     r = configured.get(f"/bambuddy/import/101?rechnung={iid}")
     assert r.status_code == 200
     assert 'value="Muster-Vase"' in r.text and 'value="42,5"' in r.text and 'value="120"' in r.text
-    assert 'value="bambuddy:7" selected' in r.text  # matched by type PLA
+    assert f'value="{_val(PLA_KEY)}" selected' in r.text  # PLA + #FFFFFF (the sort's rgba)
+    black = configured.get(f"/bambuddy/import/102?rechnung={iid}").text  # by color name
+    assert f'value="{_val(sort_key("Musterfila", "PLA", "", "Schwarz"))}" selected' in black
     assert 'hx-post="/artikel/calc"' in r.text
     assert 'action="/bambuddy/import/101/neu"' in r.text
     assert 'action="/bambuddy/import/101/zuordnen"' in r.text
@@ -508,17 +612,20 @@ def test_import_form_is_prefilled_with_matched_filament(configured, mock, catalo
     assert "hash-vase-0001" not in r.text  # the hash is never put into the page
 
 
-def test_import_form_falls_back_to_default_filament(configured, mock, catalog, make_draft):
-    _mock_archives(mock, {102: {"filament_type": "ABS"}})
-    fid = _local_filament()
+def test_import_preselects_unique_material_else_nothing(configured, mock, spools, make_draft):
+    _mock_archives(mock, {101: {"filament_color": "#123456"}})  # PLA twice, no color hit
+    _local_sort()
     iid = make_draft()
-    r = configured.get(f"/bambuddy/import/102?rechnung={iid}")
-    assert f'value="local:{fid}" selected' in r.text
+    petg = configured.get(f"/bambuddy/import/102?rechnung={iid}").text  # PETG #202020: unique
+    assert f'value="{_val(PETG_KEY)}" selected' in petg
+    r = configured.get(f"/bambuddy/import/101?rechnung={iid}")
+    select_html = r.text.split('name="filament"')[1].split("</select>")[0]
+    assert select_html.count(" selected") == 1 and '<option value="" selected>' in select_html
 
 
 def test_import_form_without_any_filament_does_not_crash(configured, mock, make_draft):
     _mock_archives(mock)
-    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
+    mock.get(SPOOLS).mock(side_effect=httpx.ConnectError("down"))
     iid = make_draft()
     r = configured.get(f"/bambuddy/import/102?rechnung={iid}")
     assert r.status_code == 200
@@ -530,7 +637,7 @@ def test_import_form_rejects_bad_query(configured):
     assert configured.get("/bambuddy/import/101?rechnung=abc").status_code == 422
 
 
-def test_import_new_creates_article_and_line(configured, mock, catalog, make_draft):
+def test_import_new_creates_article_and_line(configured, mock, spools, make_draft):
     _mock_archives(mock)
     iid = make_draft()
     r = configured.post("/bambuddy/import/101/neu",
@@ -541,14 +648,14 @@ def test_import_new_creates_article_and_line(configured, mock, catalog, make_dra
         (art,) = db.scalars(select(Article)).all()
         assert art.content_hash == HASH and art.name == "Muster-Vase"  # hash from Bambuddy
         assert art.grams == D("42.5") and art.print_minutes == 120 and art.pieces_per_plate == 4
-        assert (art.filament_source, art.filament_ref) == ("bambuddy", "7")
+        assert (art.filament_source, art.filament_ref) == ("sort", PLA_KEY)
         assert art.filament_price_per_kg == D("22.9") and "PLA" in art.filament_name
         assert art.rounding_enabled is True
     (line,) = _lines(iid)
     assert line.article_id == art.id and line.kind == "print"
 
 
-def test_import_new_requires_pieces_per_plate(configured, mock, catalog, make_draft):
+def test_import_new_requires_pieces_per_plate(configured, mock, spools, make_draft):
     _mock_archives(mock)
     iid = make_draft()
     r = configured.post("/bambuddy/import/101/neu", data=_new_form(iid, pieces_per_plate=""))
@@ -559,7 +666,7 @@ def test_import_new_requires_pieces_per_plate(configured, mock, catalog, make_dr
     assert _lines(iid) == []
 
 
-def test_import_new_without_invoice_only_creates_article(configured, mock, catalog):
+def test_import_new_without_invoice_only_creates_article(configured, mock, spools):
     _mock_archives(mock)
     r = configured.post("/bambuddy/import/101/neu", data=_new_form("", rechnung=""),
                         follow_redirects=False)
@@ -568,7 +675,7 @@ def test_import_new_without_invoice_only_creates_article(configured, mock, catal
         assert db.scalars(select(Article)).first().content_hash == HASH
 
 
-def test_import_new_with_finalized_invoice_is_refused(configured, mock, catalog):
+def test_import_new_with_finalized_invoice_is_refused(configured, mock, spools):
     _mock_archives(mock)
     iid = _open_invoice()
     r = configured.post("/bambuddy/import/101/neu", data=_new_form(iid))
@@ -577,7 +684,7 @@ def test_import_new_with_finalized_invoice_is_refused(configured, mock, catalog)
         assert db.scalars(select(Article)).first() is None
 
 
-def test_import_new_refuses_a_hash_that_is_already_taken(configured, mock, catalog, make_draft):
+def test_import_new_refuses_a_hash_that_is_already_taken(configured, mock, spools, make_draft):
     _mock_archives(mock)
     iid = make_draft()
     _article(name="Vorhandene Vase", content_hash=HASH)
@@ -674,34 +781,28 @@ def test_non_ascii_stored_key_gives_message_not_500(configured, make_draft):
     assert r.status_code == 200 and "schlüssel" not in r.text
 
 
-def test_refreshed_fallback_price_survives_bambuddy_going_down(configured, mock, catalog, make_draft):
-    from app.filaments import clear_catalog_cache
+def test_refreshed_fallback_price_survives_bambuddy_going_down(configured, mock, spools, make_draft):
     from tests.test_finalize import Recorder
 
     configured.app.state.pdf_renderer = Recorder()
-    with SessionLocal() as db:
-        cust = Customer(name="Erika Mustermann")
-        db.add(cust)
-        db.commit()
-        cid = cust.id
-    iid = make_draft(customer_id=cid)
+    iid = make_draft(customer_id=_customer())
     aid = _pricey_article()
     _line(iid, aid)
-    expected = _total(iid, BambuddyClient(BASE, KEY))  # price with the catalog's 22,90
-    assert expected != _total(iid, None)  # stored fallback is still 18
+    fallback = _total(iid, None)  # stored fallback 18, nothing synced yet
     confirm = configured.get(f"/rechnungen/{iid}/finalisieren")
-    assert format_eur(expected) in confirm.text
+    expected = _total(iid, None)  # sort price 22,90
+    assert expected != fallback and format_eur(expected) in confirm.text
     with SessionLocal() as db:  # the page persisted the refreshed price
         assert db.get(Article, aid).filament_price_per_kg == D("22.9")
-    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
-    clear_catalog_cache()  # as if the five minutes were over
+    spools.mock(side_effect=httpx.ConnectError("down"))
+    _expire_sorts()  # as if the five minutes were over
     r = configured.post(f"/rechnungen/{iid}/finalisieren", follow_redirects=False)
     assert r.status_code == 303
     with SessionLocal() as db:
-        assert db.get(Invoice, iid).total == expected
+        assert db.get(Invoice, iid).total == expected  # last known sort price
 
 
-def test_article_list_persists_refreshed_fallback(configured, catalog):
+def test_article_list_persists_refreshed_fallback(configured, spools):
     aid = _pricey_article()
     configured.get("/artikel")
     with SessionLocal() as db:
@@ -774,8 +875,8 @@ def test_settings_page_has_permission_hint(auth_client):
     assert "can_read_status" in auth_client.get("/einstellungen").text
 
 
-def test_settings_save_clears_catalog_cache(configured, mock):
-    route = mock.get("/api/v1/filament-catalog/").respond(json=fixture("filament_catalog.json"))
+def test_settings_save_forces_a_new_spool_sync(configured, mock):
+    route = mock.get(SPOOLS).respond(json=fixture("spools_pricing.json"))
     from app.filaments import list_filaments
 
     with SessionLocal() as db:

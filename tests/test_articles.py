@@ -1,26 +1,28 @@
 from decimal import Decimal
 
 from app.db import SessionLocal
-from app.models import Accessory, Article, ArticleAccessory, Invoice, InvoiceLine, LocalFilament
+from app.filament_sorts import sort_key
+from app.models import Accessory, Article, ArticleAccessory, FilamentSort, Invoice, InvoiceLine
 
 D = Decimal
 
 
-def _setup_refs() -> tuple[int, int]:
-    """Local filament at 20 EUR/kg and an accessory costing 0.08; returns (filament_id, accessory_id)."""
+def _setup_refs() -> tuple[str, int]:
+    """Local sort "PLA Weiß" at 20 EUR/kg and an accessory costing 0.08; returns (sort key, accessory_id)."""
     with SessionLocal() as db:
-        fil = LocalFilament(name="PLA Weiß", price_per_kg=D("20"), is_default=True)
+        fil = FilamentSort(key=sort_key("", "PLA Weiß", "", ""), source="local",
+                           material="PLA Weiß", price_per_kg=D("20"))  # fmt: skip
         acc = Accessory(name="Magnet 8 mm", unit_cost=D("0.08"))
         db.add_all([fil, acc])
         db.commit()
-        return fil.id, acc.id
+        return fil.key, acc.id
 
 
-def _form(filament_id, accessory_id, **over):
+def _form(filament_key, accessory_id, **over):
     data = {
         "kind": "print", "name": "Muster-Vase", "unit": "Stück",
         "grams": "100", "print_minutes": "120", "labor_minutes": "15", "pieces_per_plate": "4",
-        "filament": f"local:{filament_id}",
+        "filament": f"sort:{filament_key}",
         "acc_id": [str(accessory_id)], "acc_qty": ["4"],
         "wear": "", "profit": "", "discount": "", "consumables": "", "manual_price": "",
         "rounding_enabled": "1",
@@ -44,7 +46,8 @@ def test_create_print_article_and_live_calc(auth_client):
     assert r.status_code == 303, r.text
     with SessionLocal() as db:
         art = db.query(Article).one()
-        assert art.name == "Muster-Vase" and art.filament_source == "local"
+        assert art.name == "Muster-Vase" and art.filament_source == "sort"
+        assert art.filament_ref == fil and art.filament_name == "PLA Weiß"
         assert art.filament_price_per_kg == D("20")
         assert art.profit is None
         link = db.query(ArticleAccessory).one()
@@ -98,7 +101,7 @@ def test_live_calc_without_filament_is_clear_error(auth_client):
         "kind": "print", "grams": "10", "print_minutes": "30", "labor_minutes": "0",
         "pieces_per_plate": "1", "filament": ""})
     assert r.status_code == 200
-    assert "Noch kein Filament angelegt" in r.text  # validation names the way out
+    assert "Noch keine Filament-Sorte vorhanden" in r.text  # validation names the way out
 
 
 def test_create_validation_errors_rerender_422(auth_client):
@@ -148,6 +151,10 @@ def test_nonsense_filament_and_accessory_ids_give_errors_not_500(auth_client):
         {"filament": "local:²"},
         {"filament": "local:99999999999999999999"},
         {"filament": "bambuddy:"},
+        {"filament": "sort:"},
+        {"filament": "sort:nicht|da||"},
+        {"filament": "sort:" + "x" * 600},
+        {"filament": "irgendwas"},
         {"acc_id": ["²"]},
         {"acc_id": ["99999999999999999999"]},
     )
@@ -161,13 +168,13 @@ def test_nonsense_filament_and_accessory_ids_give_errors_not_500(auth_client):
         assert db.query(Article).count() == 0
 
 
-def test_deleted_local_filament_uses_same_fallback_in_calc_and_article_price(auth_client):
+def test_deleted_local_sort_uses_same_fallback_in_calc_and_article_price(auth_client):
     from app.filaments import article_price
 
     fil, acc = _setup_refs()
     _create(auth_client, _form(fil, acc))
     with SessionLocal() as db:
-        db.delete(db.get(LocalFilament, fil))
+        db.query(FilamentSort).filter_by(key=fil).delete()
         db.commit()
         expected = article_price(db, db.get(Article, 1), None).unit_price
     assert expected == D("5.99")
@@ -175,8 +182,10 @@ def test_deleted_local_filament_uses_same_fallback_in_calc_and_article_price(aut
     assert "5,99 €" in page
     calc = auth_client.post("/artikel/calc", data={**_form(fil, acc), "article_id": "1"})
     assert "5,99 €" in calc.text
-    # a new article cannot pick the vanished filament
+    # a new article cannot pick the vanished sort; the edit page keeps it as stored selection
     assert _create(auth_client, _form(fil, acc)).status_code == 422
+    assert "PLA Weiß (gespeichert)" in page
+    assert auth_client.post("/artikel/1", data=_form(fil, acc), follow_redirects=False).status_code == 303
 
 
 def test_bom_row_partial_endpoint(auth_client):
@@ -204,3 +213,23 @@ def test_bambuddy_fallback_survives_save(auth_client):
         a = db.get(Article, 1)
         assert a.filament_price_per_kg == D("18") and a.filament_name == "PLA Rot"
         assert db.get(Article, 2) is None
+
+
+def test_sort_key_with_special_characters_round_trips_through_the_form(auth_client):
+    from markupsafe import escape
+
+    material = 'PLA "Spezial" <&> | Rot'
+    key = sort_key("Marke & Co", material, "", "")
+    with SessionLocal() as db:
+        db.add(FilamentSort(key=key, source="local", brand="Marke & Co", material=material,
+                            price_per_kg=D("21")))  # fmt: skip
+        db.commit()
+    form = auth_client.get("/artikel/neu").text
+    assert f'value="{escape("sort:" + key)}"' in form and "<&>" not in form
+    data = _form(key, 0, acc_id=[], acc_qty=[])
+    assert _create(auth_client, data).status_code == 303
+    with SessionLocal() as db:
+        art = db.query(Article).one()
+        assert art.filament_ref == key and art.filament_price_per_kg == D("21")
+    page = auth_client.get(f"/artikel/{art.id}/bearbeiten").text
+    assert f'value="{escape("sort:" + key)}" selected' in page

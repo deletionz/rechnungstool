@@ -6,17 +6,22 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
-from app.bambuddy import BambuddyClient, bambuddy_note, get_bambuddy_client
+from app.bambuddy import BambuddyClient, get_bambuddy_client
 from app.db import get_db
+from app.filament_sorts import find_sort, selectable_sorts
 from app.filaments import (
+    MAX_SORT_KEY_LENGTH,
+    SORT_PREFIX,
     FilamentOption,
     NoFilamentPrice,
     article_price,
     commit_fallbacks,
-    default_local_filament,
     list_filaments,
+    pricing_note,
+    refresh_sorts,
+    sort_name,
 )
-from app.models import Accessory, Article, ArticleAccessory, LocalFilament, User
+from app.models import Accessory, Article, ArticleAccessory, User
 from app.numbers import (
     UNITS,
     format_decimal,
@@ -34,10 +39,14 @@ router = APIRouter()
 
 _int = parse_int
 _dec = parse_amount
-MSG_NO_FILAMENT = "Noch kein Filament angelegt – bitte zuerst unter Einstellungen → Filamente eines anlegen."
-MSG_BAMBUDDY_DOWN = ("Bambuddy ist gerade nicht erreichbar – bitte ein lokales Filament wählen "
-                     "oder später erneut versuchen.")  # fmt: skip
-MSG_BAMBUDDY_OFF = "Bambuddy ist nicht eingerichtet – bitte ein lokales Filament wählen."
+MSG_NO_FILAMENT = ("Noch keine Filament-Sorte vorhanden – bitte zuerst unter Filament eine "
+                   "anlegen oder Bambuddy verbinden.")  # fmt: skip
+MSG_CHOOSE_SORT = "Bitte eine Filament-Sorte aus der Liste wählen."
+MSG_SORT_GONE = "Diese Filament-Sorte gibt es nicht (mehr) – bitte eine andere wählen."
+MSG_SORT_NO_PRICE = ("Diese Filament-Sorte hat keinen Preis – bitte in Bambuddy oder unter "
+                     "Filament einen Preis hinterlegen oder eine andere Sorte wählen.")  # fmt: skip
+MSG_BAMBUDDY_DOWN = ("Bambuddy ist gerade nicht erreichbar – bitte eine lokale Filament-Sorte "
+                     "wählen oder später erneut versuchen.")  # fmt: skip
 OVERRIDES = (("wear", "Verschleiß"), ("profit", "Gewinn"), ("discount", "Rabatt"))
 STR_FIELDS = (
     "kind", "name", "unit", "fixed_price", "grams", "print_minutes", "labor_minutes",
@@ -109,53 +118,9 @@ def _parse(
     parsed["manual_price"] = parse_money(raw["manual_price"], errors, "manual_price", msg)
     parsed["rounding_enabled"] = raw["rounding_enabled"]
 
-    # Filament: "local:<id>" / "bambuddy:<ref>"; empty = default local filament. An unchanged
-    # selection keeps the article's stored fallback name/price (e.g. deleted filament, Bambuddy down).
-    source = ref = fname = price = None
-    sel = raw["filament"]
-    if sel.startswith("local:") or sel.startswith("bambuddy:"):
-        source, _, ref = sel.partition(":")
-        if source == "local" and (_int(ref) is None):
-            errors["filament"] = "Bitte ein Filament aus der Liste wählen."
-        elif not ref or len(ref) > 200:
-            errors["filament"] = "Bitte ein Filament aus der Liste wählen."
-        else:
-            if source == "local":
-                ref = str(_int(ref))
-                fil = db.get(LocalFilament, int(ref))
-                if fil is not None:
-                    fname, price = fil.name, fil.price_per_kg
-            if source == "bambuddy" and client is not None:
-                for option in list_filaments(db, client)[0]:
-                    if (option.source, option.ref) == (source, ref):
-                        fname, price = option.name, option.price_per_kg
-            if (
-                price is None
-                and article is not None
-                and (article.filament_source, article.filament_ref) == (source, ref)
-            ):
-                fname, price = article.filament_name, article.filament_price_per_kg
-            if source == "local" and price is None:
-                errors["filament"] = "Dieses Filament gibt es nicht mehr."
-    elif not sel:
-        fil = default_local_filament(db)
-        if fil is not None:
-            source, ref, fname, price = "local", str(fil.id), fil.name, fil.price_per_kg
-    else:
-        errors["filament"] = "Bitte ein Filament aus der Liste wählen."
-    if price is None and "filament" not in errors:  # a print article cannot be priced without
-        if not sel and default_local_filament(db) is None:
-            errors["filament"] = MSG_NO_FILAMENT
-        elif source == "bambuddy" and client is None:
-            errors["filament"] = MSG_BAMBUDDY_OFF
-        elif source == "bambuddy" and client.last_error is not None:
-            errors["filament"] = MSG_BAMBUDDY_DOWN
-        elif source == "bambuddy":
-            errors["filament"] = "Dieses Filament gibt es in Bambuddy nicht (mehr)."
-        else:
-            errors["filament"] = "Bitte ein Filament aus der Liste wählen."
-    if "filament" in errors:
-        source = ref = fname = price = None
+    source, ref, fname, price, error = _parse_filament(db, raw["filament"], article, client)
+    if error is not None:
+        errors["filament"] = error
     parsed.update(
         filament_source=source, filament_ref=ref, filament_name=fname, filament_price_per_kg=price
     )
@@ -174,6 +139,46 @@ def _parse(
             bom[acc_id] = bom.get(acc_id, 0) + qty
     parsed["bom"] = bom
     return parsed, errors
+
+
+def _parse_filament(
+    db: Session, sel: str, article: Article | None, client: BambuddyClient | None
+) -> tuple[str | None, str | None, str | None, Decimal | None, str | None]:
+    """Form value "sort:<key>" -> (source, ref, name, fallback price, error).
+
+    The sort must exist and have a price. An unchanged selection of an existing article (also a
+    v1 "bambuddy:<id>"/"local:<id>" reference, or a sort that vanished or lost its price) keeps
+    the article's stored fallback name/price, so saving other fields never fails on it.
+    """
+    unchanged = (
+        article is not None
+        and article.filament_source is not None
+        and article.filament_price_per_kg is not None
+        and sel == f"{article.filament_source}:{article.filament_ref or ''}"
+    )
+    kept = (article.filament_source, article.filament_ref, article.filament_name,
+            article.filament_price_per_kg, None) if unchanged else None  # fmt: skip
+    if not sel:
+        if not selectable_sorts(db):
+            return None, None, None, None, MSG_NO_FILAMENT
+        return None, None, None, None, MSG_CHOOSE_SORT
+    if not sel.startswith(SORT_PREFIX):
+        return kept or (None, None, None, None, MSG_CHOOSE_SORT)
+    key = sel[len(SORT_PREFIX):]
+    if not key or len(key) > MAX_SORT_KEY_LENGTH:
+        return kept or (None, None, None, None, MSG_CHOOSE_SORT)
+    if client is not None:
+        refresh_sorts(db, client)
+    row = find_sort(db, key)
+    if row is not None and row.price_per_kg is not None:
+        return "sort", key, sort_name(row) or key, row.price_per_kg, None
+    if kept is not None:
+        return kept
+    if row is not None:
+        return None, None, None, None, MSG_SORT_NO_PRICE
+    if client is not None and client.last_error is not None:
+        return None, None, None, None, MSG_BAMBUDDY_DOWN
+    return None, None, None, None, MSG_SORT_GONE
 
 
 def _calc_context(
@@ -206,7 +211,7 @@ def _raw_from_article(db: Session, a: Article) -> dict:
         .where(ArticleAccessory.article_id == a.id)
         .order_by(ArticleAccessory.id)
     ).all()
-    filament = f"{a.filament_source}:{a.filament_ref}" if a.filament_source and a.filament_ref else ""
+    filament = f"{a.filament_source}:{a.filament_ref or ''}" if a.filament_source else ""
     return {
         "kind": a.kind, "name": a.name, "unit": a.unit,
         "fixed_price": plain(a.fixed_price), "grams": plain(a.grams),
@@ -225,38 +230,39 @@ def _form_page(
     request, user, db, raw, errors, article, client, status_code=200, calc=None
 ) -> Response:
     filaments, note = list_filaments(db, client)
-    selected = raw["filament"]
-    if selected.startswith("bambuddy:") and all(
-        f"{f.source}:{f.ref}" != selected for f in filaments
-    ):  # keep a stored Bambuddy filament selectable while Bambuddy is away
-        name = article.filament_name if article is not None else None
-        price = article.filament_price_per_kg if article is not None else None
-        if (
-            article is not None
-            and f"{article.filament_source}:{article.filament_ref}" == selected
-            and price is not None
-        ):
-            filaments = [
-                FilamentOption("bambuddy", selected.partition(":")[2], f"{name or 'Bambuddy-Filament'} (gespeichert)", price),
-                *filaments,
-            ]  # fmt: skip
-    if (
-        not selected
-        and article is None
-        and (fil := default_local_filament(db)) is not None
-    ):
-        selected = f"local:{fil.id}"
+    filaments = with_stored_filament(filaments, raw["filament"], article)
     accessories = db.scalars(select(Accessory).order_by(func.lower(Accessory.name))).all()
     rows = list(raw["bom"])
     values = {k: v for k, v in raw.items() if k not in ("bom", "rounding_enabled")}
     return render(
         request, "pages/articles_form.html", status_code,
         user=user, values=values, errors=errors, article=article, filaments=filaments,
-        filament_note=note, selected_filament=selected, accessories=accessories, bom_rows=rows,
+        filament_note=note, selected_filament=raw["filament"], accessories=accessories, bom_rows=rows,
         rounding_enabled=raw["rounding_enabled"], units=UNITS,
         calc=calc if calc is not None else _calc_context(db, raw, article, client),
         format_eur=format_eur, format_decimal=format_decimal,
     )  # fmt: skip
+
+
+def with_stored_filament(
+    options: list[FilamentOption], selected: str, article: Article | None
+) -> list[FilamentOption]:
+    """Keep an article's stored filament selectable when it is no sort option (v1 reference,
+    vanished sort): it shows the stored name and fallback price."""
+    if (
+        not selected
+        or article is None
+        or article.filament_price_per_kg is None
+        or selected != f"{article.filament_source}:{article.filament_ref or ''}"
+        or any(o.value == selected and o.selectable for o in options)
+    ):
+        return options
+    source, _, ref = selected.partition(":")
+    stored = FilamentOption(
+        source=source, ref=ref, name=f"{article.filament_name or 'Filament'} (gespeichert)",
+        price_per_kg=article.filament_price_per_kg, group="Gespeichert",
+    )  # fmt: skip
+    return [stored, *[o for o in options if o.value != selected]]
 
 
 def _apply(article: Article, parsed: dict) -> None:
@@ -307,7 +313,7 @@ def article_list(
     commit_fallbacks(db)
     return render(
         request, "pages/articles.html", user=user, articles=articles, prices=prices,
-        bambuddy_note=bambuddy_note(client),
+        bambuddy_note=pricing_note(db, client),
     )  # fmt: skip
 
 

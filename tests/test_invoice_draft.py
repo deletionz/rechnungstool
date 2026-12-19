@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from app.db import SessionLocal
+from app.filament_sorts import sort_key
 from app.filaments import article_price
 from app.invoices import (
     add_free_line,
@@ -18,9 +19,9 @@ from app.models import (
     AppSettings,
     Article,
     Customer,
+    FilamentSort,
     Invoice,
     InvoiceLine,
-    LocalFilament,
     ShippingMethod,
     allow_finalize,
 )
@@ -30,15 +31,16 @@ NOW = datetime(2026, 12, 17, 10, 0)
 
 
 def _print_article(db, **over) -> Article:
-    fil = db.query(LocalFilament).first()
+    fil = db.query(FilamentSort).filter_by(source="local").first()
     if fil is None:
-        fil = LocalFilament(name="PLA Weiß", price_per_kg=D("20"), is_default=True)
+        fil = FilamentSort(key=sort_key("", "PLA Weiß", "", ""), source="local",
+                           material="PLA Weiß", price_per_kg=D("20"))  # fmt: skip
         db.add(fil)
         db.flush()
     fields = dict(
         kind="print", name="Muster-Vase", unit="Stück", grams=D("100"), print_minutes=120,
-        labor_minutes=15, pieces_per_plate=4, filament_source="local", filament_ref=str(fil.id),
-        filament_name=fil.name, filament_price_per_kg=fil.price_per_kg, rounding_enabled=True,
+        labor_minutes=15, pieces_per_plate=4, filament_source="sort", filament_ref=fil.key,
+        filament_name=fil.material, filament_price_per_kg=fil.price_per_kg, rounding_enabled=True,
     )  # fmt: skip
     fields.update(over)
     art = Article(**fields)

@@ -1,8 +1,19 @@
-"""Filament list and price resolution (Bambuddy catalog and local filaments)."""
+"""Filament options and price resolution through filament sorts (Bambuddy spools, local).
+
+An article points to a sort by its key (`filament_source="sort"`, `filament_ref=<key>`). Its
+price per kg comes from the sort in the database; the stored `filament_price_per_kg` follows it
+as fallback (used when the sort is gone or has no price). Pages that have a Bambuddy client
+refresh the Bambuddy sorts first (`ensure_fresh_sorts`, at most once per five minutes, never
+while Bambuddy is in its failure pause). Pricing with `client=None` never uses the network: that
+is how finalizing prices under SQLite's write lock.
+
+v1 references (`filament_source` "bambuddy" = catalog id, "local" = local filament id) and
+sort articles without a key price from the fallback only and need a new sort
+(`Article.needs_filament_reassign`).
+"""
 
 import logging
 import re
-import time
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -10,8 +21,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.bambuddy import BambuddyError, CatalogFilament
-from app.models import Accessory, Article, ArticleAccessory, LocalFilament
+from app.clock import local_now
+from app.db import holds_write_lock
+from app.filament_sorts import ensure_fresh_sorts, find_sort, selectable_sorts
+from app.models import Accessory, Article, ArticleAccessory, FilamentSort
 from app.pricing import CalcParams, PriceResult, PrintJob, RoundingMode, calculate
 from app.settings_service import calc_params_from_settings, get_settings
 
@@ -20,64 +33,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-CATALOG_TTL_SECONDS = 300.0
-BAMBUDDY_DOWN_HINT = "Bambuddy nicht erreichbar – lokale Filamentliste wird verwendet"
-
-# Filament catalog per Bambuddy URL: (time loaded, entries). Failures are remembered by the
-# client module instead (`app.bambuddy`, a short pause), so a down Bambuddy costs one timeout.
-_CATALOG_CACHE: dict[str, tuple[float, list[CatalogFilament]]] = {}
-
-
-def _now() -> float:
-    return time.monotonic()
-
-
-def clear_catalog_cache() -> None:
-    _CATALOG_CACHE.clear()
-
-
-class LoadedCatalog:
-    """Stands in for the Bambuddy client while SQLite's write lock is held.
-
-    Answers only with the catalog that was loaded before (and still fresh then); without one
-    it raises BambuddyError, so the stored fallback prices apply. It never uses the network.
-    """
-
-    def __init__(self, base_url: str, items: list[CatalogFilament] | None) -> None:
-        self.base_url = base_url
-        self.items = items
-        self.last_error: BambuddyError | None = None
-
-    def list_filaments(self) -> list[CatalogFilament]:
-        if self.items is None:
-            raise BambuddyError("Bambuddy-Filamentkatalog nicht geladen.")
-        return self.items
-
-
-def _catalog(client: "BambuddyClient | LoadedCatalog") -> list[CatalogFilament]:
-    """The Bambuddy filament catalog, cached for five minutes; raises BambuddyError."""
-    if isinstance(client, LoadedCatalog):
-        return client.list_filaments()
-    hit = _CATALOG_CACHE.get(client.base_url)
-    if hit is not None and _now() - hit[0] < CATALOG_TTL_SECONDS:
-        return hit[1]
-    items = client.list_filaments()
-    _CATALOG_CACHE[client.base_url] = (_now(), items)
-    return items
-
-
-def load_catalog_for_lock(client: "BambuddyClient | None") -> LoadedCatalog | None:
-    """Load (or reuse) the catalog now, before a write lock; see `LoadedCatalog`."""
-    if client is None:
-        return None
-    try:
-        items: list[CatalogFilament] | None = _catalog(client)
-    except BambuddyError:  # already logged by the client; fallback prices apply
-        items = None
-    except Exception:  # unexpected: finalizing goes on with the fallback prices, with a trace
-        log.exception("Bambuddy-Filamentkatalog: unerwarteter Fehler, Rückfallpreis gilt")
-        items = None
-    return LoadedCatalog(client.base_url, items)
+SORT_PREFIX = "sort:"
+MAX_SORT_KEY_LENGTH = 500  # four parts of at most 100 characters plus separators, with room
+PRICE_NOTE_SUFFIX = "Es gelten die zuletzt geladenen Filamentpreise bzw. die gespeicherten Rückfallpreise."
+SORTS_NOTE_SUFFIX = "Es gilt der zuletzt geladene Stand der Filament-Sorten."
+GROUP_BAMBUDDY = "Bambuddy"
+GROUP_LOCAL = "Lokal"
 
 
 class NoFilamentPrice(ValueError):
@@ -89,71 +50,115 @@ class NoFilamentPrice(ValueError):
 
 @dataclass(frozen=True)
 class FilamentOption:
-    source: str  # "bambuddy" | "local"
-    ref: str
-    name: str
-    price_per_kg: Decimal
-    type: str | None = None  # material (PLA, PETG, ...) when known
+    source: str  # always "sort" (form value "sort:<key>")
+    ref: str  # the sort key
+    name: str  # "Hersteller Material Subtyp Farbe"
+    price_per_kg: Decimal | None
+    note: str | None = None  # "nicht mehr in Bambuddy", "Preise weichen ab", "ohne Preis"
+    group: str = GROUP_LOCAL  # "Bambuddy" | "Lokal"
+    material: str = ""
+    color: str = ""
+    rgba: str | None = None
+
+    @property
+    def value(self) -> str:
+        return f"{self.source}:{self.ref}"
+
+    @property
+    def selectable(self) -> bool:
+        """Only sorts with a price can be chosen (an article must be priceable)."""
+        return self.price_per_kg is not None
 
 
-def default_local_filament(db: Session) -> LocalFilament | None:
-    """The default local filament, else the first one, else None."""
-    rows = db.scalars(select(LocalFilament).order_by(LocalFilament.id)).all()
-    for row in rows:
-        if row.is_default:
-            return row
-    return rows[0] if rows else None
+def sort_name(row: FilamentSort) -> str:
+    parts = (row.brand, row.material, row.subtype, row.color)
+    return " ".join(" ".join(p.split()) for p in parts if p and p.strip())
 
 
-def _catalog_name(item: CatalogFilament) -> str:
-    brand = item.brand or ""
-    if brand and not item.name.lower().startswith(brand.lower()):
-        return f"{brand} {item.name}"
-    return item.name
+def option_for(row: FilamentSort) -> FilamentOption:
+    notes = []
+    if row.source == "bambuddy" and row.stale:
+        notes.append("nicht mehr in Bambuddy")
+    if row.price_mismatch:
+        notes.append("Preise weichen ab")
+    if row.price_per_kg is None:
+        notes.append("ohne Preis")
+    return FilamentOption(
+        source="sort", ref=row.key, name=sort_name(row) or row.key, price_per_kg=row.price_per_kg,
+        note=", ".join(notes) or None,
+        group=GROUP_BAMBUDDY if row.source == "bambuddy" else GROUP_LOCAL,
+        material=row.material or "", color=row.color or "", rgba=row.rgba,
+    )  # fmt: skip
+
+
+def refresh_sorts(db: Session, client: "BambuddyClient | None") -> str | None:
+    """`ensure_fresh_sorts` now (network only with a client; never call it under a write lock);
+    returns the sync failure reason, if any.
+
+    The sync runs in its own short session, so its commit (or a rollback after an unexpected
+    error) never touches pending changes of `db` (e.g. a draft about to be finalized). Sorts
+    `db` had loaded are expired afterwards and read again. While `db` holds the write lock
+    nothing is synced (the side session would wait for it). An unexpected error is logged
+    and pricing goes on with the sorts as stored.
+    """
+    if holds_write_lock(db):  # a second writer would wait for us: use the sorts as stored
+        return get_settings(db).filament_sync_note if client is not None else None
+    try:
+        with Session(bind=db.get_bind(), autoflush=False, expire_on_commit=False) as side:
+            note = ensure_fresh_sorts(side, client, local_now())
+    except Exception:  # pricing must keep working; leave a trace
+        log.exception("Bambuddy-Spuleninventar: unerwarteter Fehler, gespeicherte Sorten gelten")
+        note = "Bambuddy-Spuleninventar konnte nicht geladen werden."
+    for obj in list(db.identity_map.values()):
+        if isinstance(obj, FilamentSort) and obj not in db.dirty:
+            db.expire(obj)  # read again: the sync may have changed them
+    return note
 
 
 def list_filaments(
     db: Session, client: "BambuddyClient | None"
 ) -> tuple[list[FilamentOption], str | None]:
-    """Selectable filaments (Bambuddy catalog first, then local) plus a note if Bambuddy failed."""
-    local = [
-        FilamentOption("local", str(f.id), f.name, f.price_per_kg)
-        for f in db.scalars(select(LocalFilament).order_by(LocalFilament.id))
-    ]
+    """Selectable sorts (Bambuddy first precedence, then local) plus a hint if the sync failed."""
+    note = refresh_sorts(db, client) if client is not None else None
+    options = [option_for(row) for row in selectable_sorts(db)]
+    return options, (f"{note} {SORTS_NOTE_SUFFIX}" if note else None)
+
+
+def pricing_note(db: Session, client: "BambuddyClient | None") -> str | None:
+    """Hint for pages that price something while the Bambuddy sync fails (None = all fine)."""
     if client is None:
-        return local, None
-    try:
-        catalog = _catalog(client)
-    except BambuddyError:
-        return local, BAMBUDDY_DOWN_HINT
-    except Exception:  # unexpected: the local list must keep working, but leave a trace
-        log.exception("Bambuddy-Filamentliste: unerwarteter Fehler")
-        return local, BAMBUDDY_DOWN_HINT
-    remote = [
-        FilamentOption("bambuddy", str(c.id), _catalog_name(c), c.cost_per_kg, c.type or None)
-        for c in catalog
-    ]
-    return remote + local, None
+        return None
+    note = refresh_sorts(db, client)
+    return f"{note} {PRICE_NOTE_SUFFIX}" if note else None
+
+
+_HEX = re.compile(r"#?([0-9a-f]{6})([0-9a-f]{2})?")
+
+
+def _hex(value: str | None) -> str | None:
+    m = _HEX.fullmatch((value or "").strip().casefold())
+    return m.group(1) if m else None
 
 
 def match_filament(
     options: list[FilamentOption], filament_type: str | None, filament_color: str | None
 ) -> FilamentOption | None:
-    """First option of the given material (case-insensitive); None if nothing fits.
-
-    Only the type counts for now (`filament_color` is accepted for later). Options without a
-    type (local filaments) match when the material is a word of their name ("PLA Weiß").
-    """
-    wanted = (filament_type or "").strip().lower()
+    """Preselection for a Bambuddy archive: a priced sort whose material contains the archive's
+    material (casefold) and whose color equals the archive's color (casefold; a hex color also
+    against the sort's rgba); else the only sort of that material; else None."""
+    wanted = (filament_type or "").strip().casefold()
     if not wanted:
         return None
-    for option in options:
-        if option.type is not None:
-            if option.type.strip().lower() == wanted:
+    same = [o for o in options if o.selectable and wanted in o.material.casefold()]
+    color = (filament_color or "").strip().casefold()
+    if color:
+        hex_color = _hex(color)
+        for option in same:
+            if option.color.strip().casefold() == color:
                 return option
-        elif wanted in re.split(r"[^\w+]+", option.name.lower()):
-            return option
-    return None
+            if hex_color is not None and hex_color in (_hex(option.rgba), _hex(option.color)):
+                return option
+    return same[0] if len(same) == 1 else None
 
 
 def _store_fallback(article: Article, name: str, price: Decimal) -> None:
@@ -167,8 +172,8 @@ def _store_fallback(article: Article, name: str, price: Decimal) -> None:
 def commit_fallbacks(db: Session) -> None:
     """Persist refreshed fallback prices after a page priced articles (no-op if none changed).
 
-    Without this a read-only page would show the live Bambuddy price while the database still
-    holds the old one, and a later finalize with Bambuddy down would freeze the stale price.
+    Without this a read-only page would show the live sort price while the database still
+    holds the old fallback, which a later change of the sort (deleted, no price) would bring back.
     """
     if db.dirty:
         db.commit()
@@ -177,29 +182,19 @@ def commit_fallbacks(db: Session) -> None:
 def resolve_filament_price(db: Session, article: Article, client: "BambuddyClient | None") -> Decimal:
     """Current price per kg; updates the article's stored fallback price.
 
-    A Bambuddy filament is looked up in the catalog; if Bambuddy is unreachable or no longer
-    has it, the stored fallback price applies.
+    Source "sort": the sort's price (Bambuddy sort before a local one with the same key; stale
+    sorts keep their last price); sort gone or without price -> fallback. Legacy sources
+    ("bambuddy" catalog, "local", sort without key): fallback only. No price -> NoFilamentPrice.
+    With a client the Bambuddy sorts are refreshed first (see `refresh_sorts`); without one
+    only the database is read.
     """
-    if article.filament_source == "local" and article.filament_ref:
-        try:
-            fil = db.get(LocalFilament, int(article.filament_ref))
-        except ValueError:
-            fil = None
-        if fil is not None:
-            _store_fallback(article, fil.name, fil.price_per_kg)
-            return fil.price_per_kg
-    if article.filament_source == "bambuddy" and article.filament_ref and client is not None:
-        try:
-            catalog = _catalog(client)
-        except BambuddyError:  # already logged by the client; the stored price applies
-            catalog = []
-        except Exception:  # unexpected: pricing still falls back and goes on, with a trace
-            log.exception("Bambuddy-Filamentkatalog: unerwarteter Fehler, Rückfallpreis gilt")
-            catalog = []
-        for item in catalog:
-            if str(item.id) == article.filament_ref:
-                _store_fallback(article, _catalog_name(item), item.cost_per_kg)
-                return item.cost_per_kg
+    if article.filament_source == "sort" and article.filament_ref:
+        if client is not None:
+            refresh_sorts(db, client)
+        row = find_sort(db, article.filament_ref)
+        if row is not None and row.price_per_kg is not None:
+            _store_fallback(article, sort_name(row) or row.key, row.price_per_kg)
+            return row.price_per_kg
     if article.filament_price_per_kg is None:
         raise NoFilamentPrice
     return article.filament_price_per_kg

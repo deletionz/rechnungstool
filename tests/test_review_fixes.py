@@ -34,15 +34,19 @@ from tests.conftest import TEST_USERNAME
 from tests.test_bambuddy_routes import (  # noqa: F401  (fixtures)
     BASE,
     KEY,
+    PLA_KEY,
+    SPOOLS,
     _article,
+    _expire_sorts,
     _line,
     _lines,
+    _local_sort,
     _mock_archives,
     _new_form,
-    catalog,
     configured,
     fixture,
     mock,
+    spools,
 )
 from tests.test_finalize import NOW, TODAY, Recorder, _draft, _finalize, _print_article
 
@@ -58,11 +62,11 @@ def _customer_id() -> int:
         return cust.id
 
 
-# ---- 1: a failing Bambuddy catalog is remembered across requests ----------------------------
+# ---- 1: a failing Bambuddy spool sync is remembered across requests -------------------------
 
 
-def test_catalog_failure_is_remembered_across_requests(configured, mock, make_draft):
-    route = mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
+def test_spool_failure_is_remembered_across_requests(configured, mock, make_draft):
+    route = mock.get(SPOOLS).mock(side_effect=httpx.ConnectError("down"))
     iid = make_draft()
     _line(iid, _article())
     first = configured.get(f"/rechnungen/{iid}")
@@ -72,8 +76,8 @@ def test_catalog_failure_is_remembered_across_requests(configured, mock, make_dr
     assert "Rückfallpreise" in second.text  # the note is still shown from the remembered error
 
 
-def test_catalog_failure_memory_cleared_on_settings_save(configured, mock, make_draft):
-    route = mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
+def test_spool_failure_memory_cleared_on_settings_save(configured, mock, make_draft):
+    route = mock.get(SPOOLS).mock(side_effect=httpx.ConnectError("down"))
     iid = make_draft()
     _line(iid, _article())
     configured.get(f"/rechnungen/{iid}")
@@ -82,14 +86,14 @@ def test_catalog_failure_memory_cleared_on_settings_save(configured, mock, make_
     assert route.call_count == 2
 
 
-def test_catalog_failure_memory_expires(configured, mock, make_draft, monkeypatch):
+def test_spool_failure_memory_expires(configured, mock, make_draft, monkeypatch):
     import app.bambuddy as bb
 
-    route = mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
+    route = mock.get(SPOOLS).mock(side_effect=httpx.ConnectError("down"))
     iid = make_draft()
     _line(iid, _article())
     configured.get(f"/rechnungen/{iid}")
-    later = bb.time.monotonic() + bb.CATALOG_PAUSE_SECONDS + 1
+    later = bb.time.monotonic() + bb.SPOOLS_PAUSE_SECONDS + 1
     monkeypatch.setattr(bb, "_monotonic", lambda: later)
     configured.get(f"/rechnungen/{iid}")
     assert route.call_count == 2
@@ -112,15 +116,13 @@ def test_parse_money():
 
 
 def test_article_prices_reject_more_than_two_decimals(auth_client):
-    with SessionLocal() as db:
-        db.add(LocalFilament(name="PLA", price_per_kg=D("20"), is_default=True))
-        db.commit()
+    key = _local_sort(material="PLA")
     r = auth_client.post("/artikel", data={"kind": "fixed", "name": "Service", "unit": "pauschal",
                                            "fixed_price": "2,005"})
     assert r.status_code == 422 and "Nachkommastellen" in r.text
     r = auth_client.post("/artikel", data={
         "kind": "print", "name": "Vase", "unit": "Stück", "grams": "10", "pieces_per_plate": "1",
-        "manual_price": "3,333",
+        "manual_price": "3,333", "filament": f"sort:{key}",
     })  # fmt: skip
     assert r.status_code == 422 and "Nachkommastellen" in r.text
     ok = auth_client.post("/artikel", data={"kind": "fixed", "name": "Service", "unit": "pauschal",
@@ -423,19 +425,20 @@ def test_setup_with_invalid_tz_does_not_crash(tmp_path, setup_payload):
 PRINT_FORM = {"kind": "print", "name": "Vase", "unit": "Stück", "grams": "10", "pieces_per_plate": "1"}
 
 
-def test_print_article_without_any_filament_links_to_settings(auth_client):
+def test_print_article_without_any_filament_links_to_filament_page(auth_client):
     r = auth_client.post("/artikel", data=PRINT_FORM)
     assert r.status_code == 422
-    assert 'href="/einstellungen#filamente"' in r.text
+    assert "Noch keine Filament-Sorte vorhanden" in r.text and 'href="/filament"' in r.text
     with SessionLocal() as db:
         assert db.scalars(select(Article)).first() is None
 
 
 def test_print_article_with_filament_is_saved(auth_client):
-    with SessionLocal() as db:
-        db.add(LocalFilament(name="PLA", price_per_kg=D("20"), is_default=True))
-        db.commit()
-    r = auth_client.post("/artikel", data=PRINT_FORM, follow_redirects=False)
+    key = _local_sort(material="PLA")
+    r = auth_client.post("/artikel", data=PRINT_FORM)  # sorts have no default: must choose
+    assert r.status_code == 422 and "Filament-Sorte aus der Liste" in r.text
+    r = auth_client.post("/artikel", data={**PRINT_FORM, "filament": f"sort:{key}"},
+                         follow_redirects=False)  # fmt: skip
     assert r.status_code == 303
     with SessionLocal() as db:
         assert db.scalars(select(Article)).one().filament_price_per_kg == D("20")
@@ -444,7 +447,7 @@ def test_print_article_with_filament_is_saved(auth_client):
 # ---- 9: Bambuddy import keeps the quantity --------------------------------------------------
 
 
-def test_import_new_honours_quantity(configured, mock, catalog, make_draft):
+def test_import_new_honours_quantity(configured, mock, spools, make_draft):
     _mock_archives(mock)
     iid = make_draft()
     r = configured.post(f"/rechnungen/{iid}/bambuddy/101", data={"quantity": "3"}, follow_redirects=False)
@@ -495,23 +498,22 @@ def test_finalize_never_calls_bambuddy_under_the_write_lock(configured, mock, ma
 
     def answer(request):
         assert not locked["now"], "Bambuddy wurde unter der Schreibsperre gefragt"
-        return httpx.Response(200, json=fixture("filament_catalog.json"))
+        return httpx.Response(200, json=fixture("spools_pricing.json"))
 
     monkeypatch.setattr(invoices, "lock_for_write", spy)
-    mock.get("/api/v1/filament-catalog/").mock(side_effect=answer)
+    route = mock.get(SPOOLS).mock(side_effect=answer)
     iid = make_draft(customer_id=_customer_id())
     aid = _article(grams=D("500"), pieces_per_plate=1)
     _line(iid, aid)
     client = BambuddyClient(BASE, KEY)
     with SessionLocal() as db:
         live = draft_totals(db, db.get(Invoice, iid), BambuddyClient(BASE, KEY)).total
-    from app.filaments import clear_catalog_cache
-
-    clear_catalog_cache()  # the cache expired between the confirm page and the click
+    _expire_sorts()  # the sync is due again between the confirm page and the click
     with SessionLocal() as db:
         result = finalize_invoice(db, iid, TODAY, client, data_dir=configured.app.state.config.data_dir,
                                   render=Recorder(), now=NOW, expected_total=live)  # fmt: skip
         assert result.total == live
+    assert route.call_count == 2  # both syncs happened before the lock
 
 
 # ---- 11: reset-password names the user ------------------------------------------------------
@@ -576,24 +578,28 @@ def test_legacy_shipping_price_is_rounded_to_cents(db, tmp_path):
     assert result.total == sum(x.line_total for x in lines) + D("4.91") == totals.total
 
 
-def test_bambuddy_filament_while_bambuddy_down_says_so(configured, mock):
-    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
-    with SessionLocal() as db:
-        db.add(LocalFilament(name="PLA", price_per_kg=D("20"), is_default=True))
-        db.commit()
-    r = configured.post("/artikel", data={**PRINT_FORM, "filament": "bambuddy:7"})
+def test_sort_while_bambuddy_down_and_never_synced_says_so(configured, mock):
+    mock.get(SPOOLS).mock(side_effect=httpx.ConnectError("down"))
+    _local_sort(material="PLA")
+    r = configured.post("/artikel", data={**PRINT_FORM, "filament": f"sort:{PLA_KEY}"})
     assert r.status_code == 422
-    assert "Bambuddy ist gerade nicht erreichbar" in r.text and "lokales Filament" in r.text
+    assert "Bambuddy ist gerade nicht erreichbar" in r.text and "lokale Filament-Sorte" in r.text
 
 
-def test_bambuddy_filament_without_bambuddy_says_so(auth_client):
-    with SessionLocal() as db:
-        db.add(LocalFilament(name="PLA", price_per_kg=D("20"), is_default=True))
-        db.commit()
+def test_legacy_reference_on_a_new_article_is_refused(auth_client):
+    _local_sort(material="PLA")
     r = auth_client.post("/artikel", data={**PRINT_FORM, "filament": "bambuddy:7"})
-    assert r.status_code == 422 and "Bambuddy ist nicht eingerichtet" in r.text
+    assert r.status_code == 422 and "Filament-Sorte aus der Liste" in r.text
+    r = auth_client.post("/artikel", data={**PRINT_FORM, "filament": "local:1"})
+    assert r.status_code == 422 and "Filament-Sorte aus der Liste" in r.text
 
 
-def test_bambuddy_filament_gone_from_catalog_says_so(configured, catalog):
-    r = configured.post("/artikel", data={**PRINT_FORM, "filament": "bambuddy:999"})
-    assert r.status_code == 422 and "in Bambuddy nicht (mehr)" in r.text
+def test_sort_gone_or_without_price_says_so(configured, spools):
+    r = configured.post("/artikel", data={**PRINT_FORM, "filament": "sort:gibt|es|nicht|"})
+    assert r.status_code == 422 and "gibt es nicht (mehr)" in r.text
+    from tests.test_bambuddy_routes import TPU_KEY
+
+    r = configured.post("/artikel", data={**PRINT_FORM, "filament": f"sort:{TPU_KEY}"})
+    assert r.status_code == 422 and "keinen Preis" in r.text
+    r = configured.post("/artikel", data={**PRINT_FORM, "filament": "sort:" + "x" * 501})
+    assert r.status_code == 422 and "Filament-Sorte aus der Liste" in r.text

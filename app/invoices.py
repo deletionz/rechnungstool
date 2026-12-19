@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.clock import local_now
 from app.db import lock_for_write
-from app.filaments import NoFilamentPrice, article_calc, load_catalog_for_lock
+from app.filaments import NoFilamentPrice, article_calc, refresh_sorts
 from app.models import (
     Accessory,
     AppSettings,
@@ -414,14 +414,16 @@ def finalize_invoice(
     ("Datenbestand prüfen"). Pending changes of the session are flushed into (and
     committed or rolled back with) this transaction.
 
-    The Bambuddy catalog is loaded before the lock; under the lock prices come only from that
-    answer (or the stored fallback prices), never from the network. `expected_total` is the
+    The Bambuddy filament sorts are refreshed before the lock (if due); under the lock prices
+    come only from the database (sorts, else the stored fallback prices), never from the
+    network: the client is not passed on below the lock. `expected_total` is the
     total the user confirmed: if the price computed under the lock differs, `PriceChanged` is
     raised and nothing is finalized (no number used).
     """
     data_dir = Path(data_dir)
     now = now or local_now()
-    catalog = load_catalog_for_lock(client)  # network (if any) before the write lock
+    if client is not None:
+        refresh_sorts(db, client)  # network (if any) before the write lock
     problems = company_problems(get_settings(db))  # also makes sure the settings row exists
     if problems:  # refused before the lock: no number is used
         raise CompanyDataError(
@@ -441,7 +443,7 @@ def finalize_invoice(
         customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
         if customer is None:
             raise InvoiceError("Bitte zuerst einen Kunden auswählen.")
-        totals = draft_totals(db, invoice, catalog)
+        totals = draft_totals(db, invoice, None)  # database values only (no client)
         if not totals.lines:
             raise InvoiceError("Bitte mindestens eine Position anlegen.")
         if totals.has_problems:

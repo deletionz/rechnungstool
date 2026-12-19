@@ -17,12 +17,11 @@ from app.bambuddy import (
     BambuddyClient,
     BambuddyError,
     archive_minutes,
-    bambuddy_note,
     get_bambuddy_client,
 )
 from app.clock import local_now
 from app.db import get_db
-from app.filaments import commit_fallbacks
+from app.filaments import commit_fallbacks, pricing_note
 from app.invoices import (
     AlreadyFinalized,
     DraftError,
@@ -167,7 +166,7 @@ def _page(
         add_values=add_values or {}, articles=articles, customers=customers,
         shipping_methods=shipping, units=UNITS, line_values=_line_values,
         format_eur=format_eur, format_decimal=format_decimal, oob=False,
-        bambuddy_enabled=client is not None, bambuddy_note=bambuddy_note(client),
+        bambuddy_enabled=client is not None, bambuddy_note=pricing_note(db, client),
         update_hint=_update_hint(request, db, client),
     )  # fmt: skip
 
@@ -425,7 +424,7 @@ def _confirm_page(
     return render(
         request, "pages/invoice_finalize.html", status_code, user=user, invoice=invoice,
         customer=customer, totals=totals, error=error, company_error=company_error, format_eur=format_eur,
-        bambuddy_note=bambuddy_note(client),
+        bambuddy_note=pricing_note(db, client),
     )  # fmt: skip
 
 
@@ -461,11 +460,6 @@ def invoice_finalize(
                 return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
             return _confirm_page(request, user, db, invoice, client, status_code=422,
                                  error="Bitte die Summe erneut prüfen und dann finalisieren.")  # fmt: skip
-    if client is not None and invoice.status == "draft":
-        # Load the filament catalog now, before finalizing takes SQLite's write lock: the
-        # prices below then come from the same (cached) answer, or from the fallback if it fails.
-        draft_totals(db, invoice, client)
-        commit_fallbacks(db)  # keep the refreshed fallback prices, even if Bambuddy fails next
     config = request.app.state.config
     now = _now(request)
     render_pdf = getattr(request.app.state, "pdf_renderer", None) or render_invoice_pdf

@@ -21,19 +21,7 @@
       {{ field("print_minutes", "Druckzeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("labor_minutes", "Arbeitszeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("pieces_per_plate", "Stück pro Platte", inputmode="numeric", required=true) }}
-      <label>Filament
-        <select name="filament">
-          {% if not filaments %}<option value="">Kein Filament angelegt</option>{% endif %}
-          {% if filaments and not selected_filament %}<option value="" selected>– bitte wählen –</option>{% endif %}
-          {% for f in filaments %}
-          {% set val = f.source ~ ":" ~ f.ref %}
-          <option value="{{ val }}" {% if val == selected_filament %}selected{% endif %}>{{ f.name }} ({{ format_eur(f.price_per_kg) }}/kg)</option>
-          {% endfor %}
-        </select>
-        {% if errors.get("filament") %}<span class="error" role="alert">{{ errors["filament"] }}</span>{% endif %}
-      </label>
-      {% if not filaments %}<p class="hint"><a href="/einstellungen#filamente">Filament unter Einstellungen → Filamente anlegen</a></p>{% endif %}
-      {% if filament_note %}<p class="hint">{{ filament_note }}</p>{% endif %}
+      {% include "partials/filament_select.html" %}
       <label><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
       <h3>Kalkulation</h3>
       {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}

@@ -56,16 +56,6 @@ class ArchiveItem:
 
 
 @dataclass(frozen=True)
-class CatalogFilament:
-    id: int
-    name: str
-    type: str
-    brand: str | None
-    color: str | None
-    cost_per_kg: Decimal
-
-
-@dataclass(frozen=True)
 class Spool:
     id: int
     brand: str
@@ -92,10 +82,6 @@ _MEDIA_TOKENS: dict[tuple[str, str], tuple[float, str | None]] = {}
 # page asks for up to 24 images in separate requests and must not wait 24 times for a timeout.
 _THUMBNAIL_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
 THUMBNAIL_PAUSE_SECONDS = 30.0
-# Same for the filament catalog: every page that prices something asks for it, so a down
-# Bambuddy would otherwise cost one timeout per request (draft, list, each htmx update).
-_CATALOG_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
-CATALOG_PAUSE_SECONDS = 60.0
 # Same for the spool inventory (filament page, pricing): one timeout per pause window.
 _SPOOLS_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
 SPOOLS_PAUSE_SECONDS = 60.0
@@ -113,7 +99,6 @@ def reset_runtime_state() -> None:
     """Forget media tokens and the circuit breakers (settings change, tests)."""
     _MEDIA_TOKENS.clear()
     _THUMBNAIL_DOWN.clear()
-    _CATALOG_DOWN.clear()
     _SPOOLS_DOWN.clear()
 
 
@@ -168,19 +153,6 @@ def _archive_from_json(raw: object) -> ArchiveItem | None:
         filament_color=_text(raw.get("filament_color"), 50),
         content_hash=_text(raw.get("content_hash")),
         created_at=_datetime(raw.get("created_at")),
-    )  # fmt: skip
-
-
-def _catalog_from_json(raw: object) -> CatalogFilament | None:
-    if not isinstance(raw, dict) or (filament_id := _int_id(raw.get("id"))) is None:
-        return None
-    cost = _number(raw.get("cost_per_kg"))
-    name = _text(raw.get("name"))
-    if cost is None or name is None:  # without a price it cannot be used for a calculation
-        return None
-    return CatalogFilament(
-        id=filament_id, name=name, type=_text(raw.get("type"), 50) or "",
-        brand=_text(raw.get("brand"), 100), color=_text(raw.get("color"), 50), cost_per_kg=cost,
     )  # fmt: skip
 
 
@@ -319,24 +291,6 @@ class BambuddyClient:
         if item is None:
             raise self._fail("Unerwartete Antwort von Bambuddy (Archiv erwartet).")
         return item
-
-    def list_filaments(self) -> list[CatalogFilament]:
-        """The filament catalog. After a transport/authentication failure the catalog is not
-        requested again for `CATALOG_PAUSE_SECONDS` (every page prices with it)."""
-        paused = _CATALOG_DOWN.get(self.base_url)
-        if paused is not None and _monotonic() < paused[0]:
-            error = BambuddyError(paused[1])
-            if self.last_error is None:
-                self.last_error = error  # pages show the hint as if they had asked
-            raise error
-        try:
-            rows = self._json_list("/filament-catalog/")
-        except BambuddyError as exc:
-            if self.last_error is not None:  # transport or authentication problem
-                _CATALOG_DOWN[self.base_url] = (_monotonic() + CATALOG_PAUSE_SECONDS, str(exc))
-            raise
-        _CATALOG_DOWN.pop(self.base_url, None)
-        return [item for raw in rows if (item := _catalog_from_json(raw)) is not None]
 
     def spools_paused(self) -> str | None:
         """The failure message while spool requests are paused (after a transport/auth failure)."""
@@ -499,13 +453,6 @@ def client_from_settings(s: AppSettings) -> BambuddyClient | None:
     url = (s.bambuddy_url or "").strip()
     key = (s.bambuddy_api_key or "").strip()
     return BambuddyClient(url, key) if url and key else None
-
-
-def bambuddy_note(client: BambuddyClient | None) -> str | None:
-    """Hint for pages that priced something while Bambuddy failed (None = all fine)."""
-    if client is None or client.last_error is None:
-        return None
-    return f"{client.last_error} Es gelten die gespeicherten Rückfallpreise."
 
 
 def get_bambuddy_client(db: Session = Depends(get_db)) -> BambuddyClient | None:

@@ -1,0 +1,14 @@
+[
+  {"id": 7, "brand": "Musterfila", "material": "PLA", "subtype": "", "color_name": "Weiß",
+   "rgba": "FFFFFFFF", "label_weight": 1000, "weight_used": 100, "cost_per_kg": 22.9,
+   "archived_at": null},
+  {"id": 8, "brand": "Musterfila", "material": "PETG", "subtype": "", "color_name": "Grau",
+   "rgba": "808080FF", "label_weight": 1000, "weight_used": 0, "cost_per_kg": 26,
+   "archived_at": null},
+  {"id": 9, "brand": "Musterfila", "material": "TPU", "subtype": "", "color_name": "Rot",
+   "rgba": "FF0000FF", "label_weight": 500, "weight_used": 0, "cost_per_kg": null,
+   "archived_at": null},
+  {"id": 10, "brand": "Musterfila", "material": "PLA", "subtype": "", "color_name": "Schwarz",
+   "rgba": "000000FF", "label_weight": 1000, "weight_used": 0, "cost_per_kg": 21,
+   "archived_at": null}
+]

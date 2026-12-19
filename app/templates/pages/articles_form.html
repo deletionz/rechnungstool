@@ -32,18 +32,7 @@
       {{ field("print_minutes", "Druckzeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("labor_minutes", "Arbeitszeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("pieces_per_plate", "Stück pro Platte", inputmode="numeric") }}
-      <label>Filament
-        <select name="filament">
-          {% if not filaments %}<option value="">Kein Filament angelegt</option>{% endif %}
-          {% for f in filaments %}
-          {% set val = f.source ~ ":" ~ f.ref %}
-          <option value="{{ val }}" {% if val == selected_filament %}selected{% endif %}>{{ f.name }} ({{ format_eur(f.price_per_kg) }}/kg)</option>
-          {% endfor %}
-        </select>
-        {% if errors.get("filament") %}<span class="error" role="alert">{{ errors["filament"] }}</span>{% endif %}
-      </label>
-      {% if not filaments %}<p class="hint"><a href="/einstellungen#filamente">Filament unter Einstellungen → Filamente anlegen</a></p>{% endif %}
-      {% if filament_note %}<p class="hint">{{ filament_note }}</p>{% endif %}
+      {% include "partials/filament_select.html" %}
 
       <fieldset>
         <legend>Zubehör je Stück</legend>

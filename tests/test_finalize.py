@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from app.db import SessionLocal
+from app.filament_sorts import sort_key
 from app.invoices import (
     InvoiceError,
     add_free_line,
@@ -25,8 +26,8 @@ from app.models import (
     ImmutableInvoiceError,
     Invoice,
     allow_finalize,
+    FilamentSort,
     InvoiceLine,
-    LocalFilament,
     NumberCounter,
     StockMovement,
 )
@@ -64,16 +65,23 @@ def _customer(db, name="Erika Mustermann") -> Customer:
     return c
 
 
-def _print_article(db, **over) -> Article:
-    fil = db.query(LocalFilament).first()
+def _local_sort(db) -> FilamentSort:
+    """The local sort "PLA Weiß" at 20 €/kg (as migrated from a v1 local filament)."""
+    fil = db.query(FilamentSort).filter_by(source="local").first()
     if fil is None:
-        fil = LocalFilament(name="PLA Weiß", price_per_kg=D("20"), is_default=True)
+        fil = FilamentSort(key=sort_key("", "PLA Weiß", "", ""), source="local",
+                           material="PLA Weiß", price_per_kg=D("20"))  # fmt: skip
         db.add(fil)
         db.flush()
+    return fil
+
+
+def _print_article(db, **over) -> Article:
+    fil = _local_sort(db)
     fields = dict(
         kind="print", name="Muster-Vase", unit="Stück", grams=D("100"), print_minutes=120,
-        labor_minutes=15, pieces_per_plate=4, filament_source="local", filament_ref=str(fil.id),
-        filament_name=fil.name, filament_price_per_kg=fil.price_per_kg, rounding_enabled=True,
+        labor_minutes=15, pieces_per_plate=4, filament_source="sort", filament_ref=fil.key,
+        filament_name=fil.material, filament_price_per_kg=fil.price_per_kg, rounding_enabled=True,
     )  # fmt: skip
     fields.update(over)
     art = Article(**fields)
@@ -174,7 +182,7 @@ def test_finalize_freezes_prices(db, tmp_path):
     total = result.total
     pdf = (tmp_path / "invoices" / "2026-001.pdf").read_bytes()
     db.get(AppSettings, 1).profit = D("3.00")
-    db.query(LocalFilament).one().price_per_kg = D("99")
+    db.query(FilamentSort).one().price_per_kg = D("99")
     db.commit()
     with SessionLocal() as other:
         assert [x.unit_price for x in _lines(other, inv.id)] == before
@@ -311,6 +319,47 @@ def test_finalize_uses_fallback_price_when_bambuddy_down(db, tmp_path):
     line = _lines(db, inv.id)[0]
     assert line.unit_price == expected
     assert line.calc_snapshot["params"]["filament_price_per_kg"] == "25"
+
+
+def test_finalize_freezes_sort_price_without_http_under_lock(db, tmp_path, monkeypatch):
+    import httpx
+    import respx
+
+    import app.bambuddy as bambuddy
+    import app.invoices as invoices
+    from app.bambuddy import BambuddyClient
+
+    base = "http://bambuddy.test:8000"
+    spool = {"id": 1, "brand": "Musterfila", "material": "PLA", "subtype": "", "color_name": "Weiß",
+             "rgba": None, "label_weight": 1000, "weight_used": 0, "cost_per_kg": 31.5,
+             "archived_at": None}  # fmt: skip
+    locked = {"now": False}
+    sent = []
+    real_lock, real_send = invoices.lock_for_write, BambuddyClient._send
+
+    def spy_lock(session):
+        real_lock(session)
+        locked["now"] = True
+
+    def spy_send(self, *args, **kwargs):  # every Bambuddy request goes through _send
+        sent.append(locked["now"])
+        assert not locked["now"], "Bambuddy wurde unter der Schreibsperre gefragt"
+        return real_send(self, *args, **kwargs)
+
+    monkeypatch.setattr(invoices, "lock_for_write", spy_lock)
+    monkeypatch.setattr(bambuddy.BambuddyClient, "_send", spy_send)
+    inv = create_draft(db, NOW)
+    inv.customer_id = _customer(db).id
+    art = _print_article(db, filament_ref=sort_key("Musterfila", "PLA", "", "Weiß"),
+                         filament_price_per_kg=D("18"))  # fmt: skip
+    add_line_from_article(db, inv, art, 1)
+    with respx.mock(base_url=base) as mock:
+        route = mock.get("/api/v1/inventory/spools").respond(json=[spool])
+        result = _finalize(db, inv, tmp_path, client=BambuddyClient(base, "bb_testkey_0000"))
+    assert route.call_count == 1 and sent == [False]  # synced before the lock, never under it
+    line = _lines(db, inv.id)[0]
+    assert line.calc_snapshot["params"]["filament_price_per_kg"] == "31.5"
+    assert result.status == "open" and line.unit_price is not None
 
 
 def _set_logo(db, data_dir, ext="png"):

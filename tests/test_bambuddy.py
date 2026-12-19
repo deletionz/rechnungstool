@@ -6,24 +6,14 @@ import httpx
 import pytest
 import respx
 
-from app import filaments as fil_mod
 from app.bambuddy import (
     ArchiveItem,
     archive_minutes,
     BambuddyClient,
     BambuddyError,
-    CatalogFilament,
     client_from_settings,
 )
-from app.db import SessionLocal
-from app.filaments import (
-    BAMBUDDY_DOWN_HINT,
-    FilamentOption,
-    list_filaments,
-    match_filament,
-    resolve_filament_price,
-)
-from app.models import AppSettings, Article, LocalFilament
+from app.models import AppSettings
 
 D = Decimal
 BASE = "http://bambuddy.test:8000"
@@ -122,22 +112,13 @@ def test_server_error_and_bad_json(mock):
 
 
 def test_failure_is_remembered_for_the_lifetime_of_the_client(mock):
-    route = mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.TimeoutException("x"))
+    route = mock.get("/api/v1/inventory/spools").mock(side_effect=httpx.TimeoutException("x"))
     client = make_client()
     for _ in range(3):
         with pytest.raises(BambuddyError):
-            client.list_filaments()
+            client.list_spools()
     assert route.call_count == 1  # one request per page, not one per article
     assert client.last_error is not None
-
-
-def test_list_filaments_maps_catalog(mock):
-    mock.get("/api/v1/filament-catalog/").respond(json=fixture("filament_catalog.json"))
-    items = make_client().list_filaments()
-    assert [i.id for i in items] == [7, 8]  # entry without a price is skipped
-    assert isinstance(items[0], CatalogFilament)
-    assert items[0].cost_per_kg == D("22.9") and items[0].brand == "Musterfila"
-    assert items[1].brand is None and items[1].cost_per_kg == D("26")
 
 
 def test_thumbnail_uses_media_token(mock):
@@ -232,7 +213,7 @@ def test_non_ascii_key_becomes_bambuddy_error_without_leak(mock):
 
 @pytest.mark.parametrize("kind", ["json", "shape", "http404", "http400"])
 def test_other_failures_are_remembered_too(mock, kind):
-    route = mock.get("/api/v1/filament-catalog/")
+    route = mock.get("/api/v1/inventory/spools")
     if kind == "json":
         route.respond(200, text="<html>")
     elif kind == "shape":
@@ -242,82 +223,5 @@ def test_other_failures_are_remembered_too(mock, kind):
     client = make_client()
     for _ in range(3):
         with pytest.raises(BambuddyError):
-            client.list_filaments()
+            client.list_spools()
     assert route.call_count == 1
-
-
-# ---- filament list, cache, matching -------------------------------------------------------
-
-
-def test_filaments_from_catalog_plus_local(client, mock):
-    mock.get("/api/v1/filament-catalog/").respond(json=fixture("filament_catalog.json"))
-    with SessionLocal() as db:
-        db.add(LocalFilament(name="PLA Lokal", price_per_kg=D("19"), is_default=True))
-        db.commit()
-        options, note = list_filaments(db, make_client())
-    assert note is None
-    assert [(o.source, o.ref) for o in options] == [("bambuddy", "7"), ("bambuddy", "8"), ("local", "1")]
-    assert options[0].price_per_kg == D("22.9") and options[0].type == "PLA"
-    assert "Musterfila" in options[0].name
-
-
-def test_filaments_fallback_to_local_when_down(client, mock):
-    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.ConnectError("down"))
-    with SessionLocal() as db:
-        db.add(LocalFilament(name="PLA Lokal", price_per_kg=D("19")))
-        db.commit()
-        options, note = list_filaments(db, make_client())
-    assert note == BAMBUDDY_DOWN_HINT
-    assert "lokale Filamentliste" in note
-    assert [o.source for o in options] == ["local"]
-
-
-def test_catalog_is_cached_for_five_minutes(client, mock, monkeypatch):
-    route = mock.get("/api/v1/filament-catalog/").respond(json=fixture("filament_catalog.json"))
-    clock = [1000.0]
-    monkeypatch.setattr(fil_mod, "_now", lambda: clock[0])
-    with SessionLocal() as db:
-        list_filaments(db, make_client())
-        list_filaments(db, make_client())  # another client object, same base_url
-        assert route.call_count == 1
-        clock[0] += 299
-        list_filaments(db, make_client())
-        assert route.call_count == 1
-        clock[0] += 2
-        list_filaments(db, make_client())
-        assert route.call_count == 2
-
-
-def test_resolve_price_uses_catalog_and_updates_fallback(client, mock):
-    mock.get("/api/v1/filament-catalog/").respond(json=fixture("filament_catalog.json"))
-    with SessionLocal() as db:
-        art = Article(kind="print", name="X", filament_source="bambuddy", filament_ref="7",
-                      filament_name="alt", filament_price_per_kg=D("18"))
-        assert resolve_filament_price(db, art, make_client()) == D("22.9")
-        assert art.filament_price_per_kg == D("22.9")
-        gone = Article(kind="print", name="Y", filament_source="bambuddy", filament_ref="99",
-                       filament_price_per_kg=D("18"))
-        assert resolve_filament_price(db, gone, make_client()) == D("18")  # not in catalog
-
-
-def test_resolve_price_falls_back_when_bambuddy_down(client, mock):
-    mock.get("/api/v1/filament-catalog/").mock(side_effect=httpx.TimeoutException("x"))
-    with SessionLocal() as db:
-        art = Article(kind="print", name="X", filament_source="bambuddy", filament_ref="7",
-                      filament_price_per_kg=D("18"))
-        assert resolve_filament_price(db, art, make_client()) == D("18")
-
-
-def test_match_filament_by_type_case_insensitive():
-    opts = [
-        FilamentOption("local", "1", "Irgendwas", D("1")),
-        FilamentOption("bambuddy", "8", "PETG Grau", D("26"), "PETG"),
-        FilamentOption("bambuddy", "7", "PLA Weiß", D("22"), "PLA"),
-        FilamentOption("bambuddy", "9", "PLA Schwarz", D("21"), "PLA"),
-    ]
-    assert match_filament(opts, "pla", None).ref == "7"  # first hit
-    assert match_filament(opts, "PETG", "#fff").ref == "8"
-    assert match_filament(opts, "ABS", None) is None
-    assert match_filament(opts, None, None) is None
-    local_only = [FilamentOption("local", "1", "PLA Weiß", D("20"))]
-    assert match_filament(local_only, "PLA", None).ref == "1"  # type found in the name

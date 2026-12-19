@@ -12,7 +12,7 @@
     {% for a in articles %}
     <li>
       <a href="/artikel/{{ a.id }}/bearbeiten"><strong>{{ a.name }}</strong></a>
-      <span class="hint">{{ "Druckprodukt" if a.kind == "print" else "Festpreis" }} · {{ prices[a.id] }} je {{ a.unit }}</span>
+      <span class="hint">{{ "Druckprodukt" if a.kind == "print" else "Festpreis" }} · {{ prices[a.id] }} je {{ a.unit }}{% if a.needs_filament_reassign %} · Filament neu zuordnen{% endif %}</span>
     </li>
     {% endfor %}
   </ul>

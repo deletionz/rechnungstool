@@ -32,7 +32,7 @@ from app.bambuddy import (
     thumbnail_cache_dir,
 )
 from app.db import get_db
-from app.filaments import FilamentOption, default_local_filament, list_filaments, match_filament
+from app.filaments import FilamentOption, list_filaments, match_filament
 from app.invoices import add_line_from_article
 from app.models import Article, Invoice, User
 from app.numbers import UNITS, format_decimal, format_eur, parse_int, plain
@@ -283,7 +283,7 @@ def _raw_from_archive(db: Session, client: BambuddyClient | None, archive: Archi
     raw.update(
         kind="print", unit="Stück", name=archive.name, grams=plain(archive.grams),
         print_minutes="" if minutes is None else str(minutes), labor_minutes="0",
-        filament=_default_selection(db, options, archive.filament_type, archive.filament_color),
+        filament=_default_selection(options, archive.filament_type, archive.filament_color),
         rounding_enabled=True,
     )  # fmt: skip
     return raw
@@ -320,14 +320,11 @@ def _import_page(
 
 
 def _default_selection(
-    db: Session, options: list[FilamentOption], filament_type: str | None, color: str | None
+    options: list[FilamentOption], filament_type: str | None, color: str | None
 ) -> str:
-    """"source:ref" of the matching filament, else the default local one, else empty."""
+    """"sort:<key>" of the matching sort (see `match_filament`), else empty (user chooses)."""
     match = match_filament(options, filament_type, color)
-    if match is not None:
-        return f"{match.source}:{match.ref}"
-    default = default_local_filament(db)
-    return f"local:{default.id}" if default is not None else ""
+    return match.value if match is not None else ""
 
 
 @router.get("/bambuddy/import/{archive_id}")

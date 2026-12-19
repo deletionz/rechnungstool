@@ -187,6 +187,14 @@ class Article(Base):
     manual_price: Mapped[Decimal | None] = mapped_column(DecimalText)
     rounding_enabled: Mapped[bool] = mapped_column(default=True)
 
+    @property
+    def needs_filament_reassign(self) -> bool:
+        """A print article without a filament sort (v1 catalog/local reference, or a migrated
+        one whose filament was gone): it prices with its stored fallback only."""
+        if self.kind != "print":
+            return False
+        return self.filament_source != "sort" or not self.filament_ref
+
 
 class ArticleAccessory(Base):
     __tablename__ = "article_accessories"

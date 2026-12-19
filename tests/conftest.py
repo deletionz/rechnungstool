@@ -15,14 +15,11 @@ TEST_PASSWORD = "geheimes-passwort-1"
 
 @pytest.fixture(autouse=True)
 def _fresh_bambuddy_caches():
-    """The Bambuddy catalog and media-token caches live in the process: reset them per test."""
+    """Media tokens and the Bambuddy failure pauses live in the process: reset them per test."""
     from app.bambuddy import reset_runtime_state
-    from app.filaments import clear_catalog_cache
 
-    clear_catalog_cache()
     reset_runtime_state()
     yield
-    clear_catalog_cache()
     reset_runtime_state()
 
 

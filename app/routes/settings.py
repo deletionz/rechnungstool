@@ -19,7 +19,6 @@ from app.bambuddy import (
 )
 from app.backup import list_backups
 from app.db import get_db
-from app.filaments import clear_catalog_cache
 from app.models import LocalFilament, ShippingMethod, User
 from app.numbers import CENT, MSG_CENTS, has_cents_only, parse_decimal
 from app.pricing import RoundingMode
@@ -235,8 +234,8 @@ def update_bambuddy(
     s.bambuddy_url = url
     if key:  # an empty field keeps the saved key
         s.bambuddy_api_key = key
+    s.filament_synced_at = None  # the next page that prices syncs the spools of this connection
     db.commit()
-    clear_catalog_cache()
     reset_runtime_state()
     return _saved("bambuddy")
 
@@ -247,7 +246,6 @@ def remove_bambuddy_key(
 ) -> Response:
     get_settings(db).bambuddy_api_key = ""
     db.commit()
-    clear_catalog_cache()
     reset_runtime_state()
     return _saved("bambuddy")
 
