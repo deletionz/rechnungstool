@@ -15,6 +15,7 @@ from app.config import DB_FILENAME, Config
 from app.csrf import CSRF_COOKIE, is_valid_token, new_token, session_csrf_token, verify_csrf
 from app.db import SessionLocal, init_engine, run_migrations
 from app.invoices import DraftError
+from app.maintenance import remove_empty_drafts
 from app.models import ImmutableInvoiceError
 from app.routes import accessories as accessory_routes
 from app.routes import backup as backup_routes
@@ -51,6 +52,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.engine = init_engine(db_path)
     with SessionLocal() as db:
         get_settings(db)  # make sure row 1 exists before concurrent requests
+        remove_empty_drafts(db)  # leftovers of v1's "Neue Rechnung" (no customer, no lines)
     scheduler = None
     if config.scheduler:
         scheduler = BackupScheduler(db_path, config.data_dir / "backups", config.tz)

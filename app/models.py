@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, ForeignKey, Index, Integer, String, UniqueConstraint, event, select
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, Integer, String, UniqueConstraint, event, select
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 from sqlalchemy.orm import attributes as orm_attributes
 
@@ -78,6 +78,9 @@ class AppSettings(Base):
     bambuddy_api_key: Mapped[str] = mapped_column(default="")
     setup_complete: Mapped[bool] = mapped_column(default=False)
 
+    filament_low_grams: Mapped[int] = mapped_column(default=250)  # "knapp" below this
+    filament_sync_note: Mapped[str | None]  # reason of the last failed Bambuddy sync
+
 
 class LocalFilament(Base):
     __tablename__ = "local_filaments"
@@ -86,6 +89,28 @@ class LocalFilament(Base):
     name: Mapped[str]
     price_per_kg: Mapped[Decimal] = mapped_column(DecimalText)
     is_default: Mapped[bool] = mapped_column(default=False)
+
+
+class FilamentSort(Base):
+    """A filament sort (brand/material/subtype/color), from Bambuddy spools or a v1 filament."""
+
+    __tablename__ = "filament_sorts"
+    __table_args__ = (CheckConstraint("remaining_g >= 0", name="remaining_g_nonneg"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(unique=True)  # app.filament_sorts.sort_key(...)
+    source: Mapped[str]  # "bambuddy" | "local"
+    brand: Mapped[str] = mapped_column(default="")
+    material: Mapped[str] = mapped_column(default="")
+    subtype: Mapped[str] = mapped_column(default="")
+    color: Mapped[str] = mapped_column(default="")
+    rgba: Mapped[str | None]
+    price_per_kg: Mapped[Decimal | None] = mapped_column(DecimalText)
+    remaining_g: Mapped[int] = mapped_column(default=0)
+    spool_count: Mapped[int] = mapped_column(default=0)
+    price_mismatch: Mapped[bool] = mapped_column(default=False)
+    stale: Mapped[bool] = mapped_column(default=False)  # no longer in Bambuddy
+    synced_at: Mapped[datetime | None]
 
 
 class ShippingMethod(Base):
@@ -145,7 +170,7 @@ class Article(Base):
     print_minutes: Mapped[int | None]
     labor_minutes: Mapped[int | None]
     pieces_per_plate: Mapped[int | None]
-    filament_source: Mapped[str | None]  # "bambuddy" | "local" | None
+    filament_source: Mapped[str | None]  # "bambuddy" | "sort" | "local" (v1) | None
     filament_ref: Mapped[str | None]
     filament_name: Mapped[str | None]
     filament_price_per_kg: Mapped[Decimal | None] = mapped_column(DecimalText)  # fallback
