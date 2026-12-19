@@ -16,7 +16,9 @@ _PHONE_RE = re.compile(r"^[0-9 +/\-()]+$")
 IBAN_LENGTHS = {
     "DE": 22, "AT": 20, "CH": 21, "NL": 18, "BE": 16, "FR": 27, "IT": 27, "ES": 24,
     "LU": 20, "PL": 28, "CZ": 24, "DK": 18, "SE": 24, "NO": 15, "FI": 18, "IE": 22,
-    "PT": 25, "GB": 22, "LI": 21,
+    "PT": 25, "GB": 22, "LI": 21, "GR": 27, "HU": 28, "SK": 24, "SI": 19, "HR": 21,
+    "BG": 22, "RO": 24, "LT": 20, "LV": 21, "EE": 20, "MT": 31, "CY": 28, "IS": 26,
+    "MC": 27, "SM": 27, "AD": 24, "VA": 22, "GI": 23,
 }  # fmt: skip
 
 _GERMANY = {"", "deutschland", "germany", "de"}
@@ -47,7 +49,7 @@ def check_iban(raw: str) -> str:
         raise ValueError("Die IBAN ist ungültig (zwei Buchstaben, zwei Prüfziffern, dann Ziffern).")
     expected = IBAN_LENGTHS.get(text[:2])
     if expected is None:
-        raise ValueError("Unbekanntes Länderkürzel in der IBAN")
+        raise ValueError("Unbekanntes Länderkürzel in der IBAN.")
     if len(text) != expected:
         raise ValueError(
             f"Die IBAN hat die falsche Länge (für {text[:2]} sind es {expected} Zeichen)."

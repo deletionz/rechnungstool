@@ -10,6 +10,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.numbers import format_eur, plain
+from app.validation import format_iban
 
 LOGO_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
              ".svg": "image/svg+xml"}  # fmt: skip
@@ -77,6 +78,7 @@ _env = Environment(
 _env.filters["eur"] = format_eur
 _env.filters["date_de"] = _date
 _env.filters["qty"] = plain
+_env.filters["iban"] = lambda v: format_iban((v or "").upper())
 
 
 def logo_data_uri(logo_path: Path | None) -> str | None:

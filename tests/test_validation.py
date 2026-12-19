@@ -60,7 +60,7 @@ def test_iban_bad(raw):
 
 
 def test_iban_unknown_country_message():
-    with pytest.raises(ValueError, match="Unbekanntes Länderkürzel in der IBAN"):
+    with pytest.raises(ValueError, match="Unbekanntes Länderkürzel in der IBAN."):
         check_iban("XX89370400440532013000")
 
 
@@ -256,3 +256,38 @@ def test_storno_ignores_missing_iban(db, tmp_path):
     db.commit()
     storno = cancel_invoice(db, original.id, TODAY, data_dir=tmp_path, render=Recorder(), now=NOW)
     assert storno.status == "closed"
+
+
+def test_iban_more_sepa_countries():
+    assert check_iban("GR16 0110 1250 0000 0001 2300 695") == "GR1601101250000000012300695"
+    assert check_iban("HU42 1177 3016 1111 1018 0000 0000") == "HU42117730161111101800000000"
+
+
+def test_pdf_prints_iban_grouped():
+    from app.pdf import InvoiceDocument, render_invoice_html
+    from decimal import Decimal
+
+    doc = InvoiceDocument(
+        kind="invoice", number="2026-001", invoice_date=TODAY, delivery_date=TODAY,
+        due_date=TODAY, company={"company_name": "Muster", "iban": VALID_IBAN.lower()},
+        customer={"name": "E"}, lines=[], shipping_name="", shipping_amount=Decimal("0"),
+        total=Decimal("0"),
+    )  # fmt: skip
+    assert "IBAN: DE89 3704 0044 0532 0130 00" in render_invoice_html(doc, None)
+
+
+def test_finalize_company_error_shows_settings_link_only_then(auth_client, make_draft):
+    from tests.test_review_fixes import _customer_id
+    from app.invoices import add_free_line
+
+    auth_client.app.state.pdf_renderer = Recorder()
+    iid = make_draft(customer_id=_customer_id())
+    with SessionLocal() as db:
+        add_free_line(db, db.get(Invoice, iid), "Einrichtung", "pauschal", 1, __import__("decimal").Decimal("10"))
+    ok_page = auth_client.get(f"/rechnungen/{iid}/finalisieren").text
+    assert "Zu den Einstellungen" not in ok_page
+    with SessionLocal() as db:
+        get_settings(db).street = "."
+        db.commit()
+    r = auth_client.post(f"/rechnungen/{iid}/finalisieren", data={"expected_total": "10.00"})
+    assert r.status_code == 422 and "Zu den Einstellungen" in r.text

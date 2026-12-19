@@ -26,6 +26,7 @@ from app.filaments import commit_fallbacks
 from app.invoices import (
     AlreadyFinalized,
     DraftError,
+    CompanyDataError,
     InvoiceError,
     add_free_line,
     add_line_from_article,
@@ -416,14 +417,14 @@ def invoice_copy(
 
 def _confirm_page(
     request: Request, user: User, db: Session, invoice: Invoice, client: BambuddyClient | None,
-    error: str | None = None, status_code: int = 200,
+    error: str | None = None, status_code: int = 200, company_error: bool = False,
 ) -> Response:  # fmt: skip
     customer = db.get(Customer, invoice.customer_id) if invoice.customer_id else None
     totals = draft_totals(db, invoice, client)
     commit_fallbacks(db)
     return render(
         request, "pages/invoice_finalize.html", status_code, user=user, invoice=invoice,
-        customer=customer, totals=totals, error=error, format_eur=format_eur,
+        customer=customer, totals=totals, error=error, company_error=company_error, format_eur=format_eur,
         bambuddy_note=bambuddy_note(client),
     )  # fmt: skip
 
@@ -477,7 +478,10 @@ def invoice_finalize(
         return RedirectResponse(f"/rechnungen/{invoice_id}", status_code=303)
     except InvoiceError as exc:
         invoice = _get_invoice(db, invoice_id)
-        return _confirm_page(request, user, db, invoice, client, error=str(exc), status_code=422)
+        return _confirm_page(
+            request, user, db, invoice, client, error=str(exc), status_code=422,
+            company_error=isinstance(exc, CompanyDataError),
+        )  # fmt: skip
     except OperationalError as exc:
         if not _is_busy(exc):
             raise

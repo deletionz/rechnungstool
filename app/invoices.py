@@ -66,6 +66,10 @@ class InvoiceError(ValueError):
     """Finalizing is not possible; the message is shown to the user."""
 
 
+class CompanyDataError(InvoiceError):
+    """Company data missing or invalid; the user must fix it in the settings."""
+
+
 class AlreadyFinalized(InvoiceError):
     def __init__(self) -> None:
         super().__init__("Rechnung ist bereits finalisiert")
@@ -420,7 +424,7 @@ def finalize_invoice(
     catalog = load_catalog_for_lock(client)  # network (if any) before the write lock
     problems = company_problems(get_settings(db))  # also makes sure the settings row exists
     if problems:  # refused before the lock: no number is used
-        raise InvoiceError(
+        raise CompanyDataError(
             "Firmendaten unvollständig: " + " ".join(problems)
             + " – bitte in den Einstellungen korrigieren."
         )
