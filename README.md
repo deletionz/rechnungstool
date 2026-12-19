@@ -15,7 +15,13 @@ Bambuddy-Anbindung. Ein Docker-Container, SQLite, alle Daten unter `/data`.
 - Rechnungen als Entwurf anlegen, finalisieren, als bezahlt markieren, stornieren
 - Nummernkreis `JJJJ-NNN`, Neustart je Jahr; Hinweistext nach § 19 UStG auf jeder Rechnung
 - Beim Finalisieren wird einmalig ein PDF erzeugt; die Rechnung ist danach unveränderbar
-- Optional: Filamentliste und Preise aus Bambuddy; ohne Bambuddy funktioniert alles
+- Reiter **Filament**: Spuleninventar aus Bambuddy (Spulen, Rest in Gramm, Füllstandsbalken) plus
+  eigene lokale Sorten. Der Preis je Sorte (UVP) ist der **höchste Spulenpreis** der Sorte; „knapp“
+  markiert Sorten mit weniger Rest als die Schwelle unter *Einstellungen > Kalkulation*
+- Strengere Prüfungen von Firmen-, Bank- und Kundendaten (IBAN-Prüfziffer, Steuernummer/USt-IdNr.,
+  Platzhalter wie „.“ werden abgelehnt); beim Finalisieren werden die Firmendaten erneut geprüft
+- Live-Vorschau des Rechnungspreises beim Bearbeiten, Farbschema-Umschalter (hell/dunkel/System)
+- Optional: Bambuddy-Anbindung (Druckarchiv, Spuleninventar); ohne Bambuddy funktioniert alles
 - Handy zuerst (responsive), deutsche Zahleneingaben (`0,41`, `1.234,50`)
 - Nächtliche Datenbanksicherung, Export als ZIP
 
@@ -69,11 +75,40 @@ Unter *Einstellungen > Bambuddy* die URL und einen API-Key eintragen.
 
 - **URL-Format:** Basisadresse deiner Bambuddy-Instanz, z. B. `http://192.168.1.50:8000`
   (ohne `/api/v1`, das hängt das Tool selbst an). Zeitlimit je Anfrage: 5 Sekunden.
-- **API-Key:** In Bambuddy einen Key mit **ausschließlich der Berechtigung `can_read_status`**
-  anlegen. Mehr braucht das Tool nicht. Der Key wird in der Oberfläche und in Logs maskiert.
+- **API-Key:** In Bambuddy einen **nur lesenden** Key anlegen (keine Schreib- oder Steuerrechte).
+  Das Tool liest Druckarchiv und Spuleninventar. Die Berechtigung `can_read_status` reicht für das
+  Spuleninventar eventuell **nicht**: Zeigt der Reiter *Filament* „Der API-Key darf das
+  Spuleninventar nicht lesen“, in Bambuddy dem Key zusätzlich Leserechte für das Inventar geben.
+  Die genau nötigen Rechte werden noch mit einem echten Key bestätigt. Der Key wird in der
+  Oberfläche und in Logs maskiert.
 - **Ohne Bambuddy** (nicht konfiguriert, nicht erreichbar, langsam oder falscher Key) lädt jede
-  Seite trotzdem; es gelten die lokal hinterlegte Filamentliste bzw. der Rückfallpreis, und ein
-  verständlicher Hinweis erscheint statt eines Fehlers.
+  Seite trotzdem; es gelten die zuletzt gespeicherten bzw. lokalen Filament-Sorten und der
+  Rückfallpreis, und ein verständlicher Hinweis erscheint statt eines Fehlers.
+
+## Filament
+
+Der Reiter **Filament** zeigt die Sorten aus dem Bambuddy-Spuleninventar (nicht editierbar, Bambuddy
+ist die Quelle; Abgleich automatisch und per Knopf) und **lokale Sorten**, die du selbst anlegst
+(Hersteller, Material, Farbe, Preis je kg, Rest in Gramm). Artikel verweisen auf eine Sorte und
+übernehmen deren Preis. Ist eine Sorte in Bambuddy und lokal vorhanden, gewinnt Bambuddy. Sorten, die
+in Artikeln benutzt werden, lassen sich nicht löschen. Die Schwelle für „knapp“ stellst du unter
+*Einstellungen > Kalkulation* ein. Der Füllstandsbalken ist nur eine Näherung bei 1-kg-Spulen.
+
+## Update von Version 1
+
+1. **Vorher einen TrueNAS-Snapshot des Datasets anlegen.** Zusätzlich legt das Tool beim Start
+   automatisch eine Kopie der Datenbank unter `/data/backups/vor-update-<Zeitstempel>-<Revision>.sqlite3`
+   an, bevor es migriert (die nächtliche Bereinigung löscht diese Dateien nicht).
+2. Neues Image starten; die Migration läuft automatisch. Danach prüfen:
+   - Lokale Filamente, deren Namen sich nur in Groß-/Kleinschreibung oder Leerzeichen
+     unterscheiden, werden zu **einer** Sorte zusammengeführt, mit dem **ältesten** Preis. Bitte die
+     Preise der betroffenen Artikel prüfen.
+   - Artikel, die den Bambuddy-Katalog benutzt haben, zeigen **„Filament neu zuordnen“** und behalten
+     ihren alten Preis, bis ein Filament neu zugeordnet wird.
+   - Platzhalter-Firmendaten wie „.“ (auch bei Inhaber, Kontoinhaber, Bankname) **blockieren das
+     Finalisieren**, bis sie unter *Einstellungen* korrigiert sind. Die Bestätigungsseite weist
+     sofort darauf hin.
+   - Leere Entwürfe (ohne Kunde und Positionen) werden einmalig beim Start entfernt.
 
 ## Passwort vergessen
 
@@ -86,7 +121,8 @@ Das setzt das Passwort neu, hebt eine Login-Sperre auf und beendet alle Sitzunge
 ## Backup und Aufbewahrung
 
 - **Automatisch:** jede Nacht um **03:00** (Zeitzone aus `TZ`) wird die Datenbank nach
-  `/data/backups` gesichert; die letzten **14** Sicherungen bleiben erhalten.
+  `/data/backups` gesichert; die letzten **14** Sicherungen bleiben erhalten. Dateien
+  `vor-update-*.sqlite3` (vor einer Migration) werden nie automatisch gelöscht.
 - **Zusätzlich empfohlen:** regelmäßige **TrueNAS-Snapshots** des Datasets (enthalten auch die
   PDFs unter `/data/invoices`) und eine Replikation auf ein zweites System. Ein Backup im selben
   Dataset schützt nicht vor Plattendefekt.
