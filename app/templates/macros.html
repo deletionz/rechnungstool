@@ -24,8 +24,9 @@
   "abgeschlossen": ("cancelled", "abgeschlossen"), "closed": ("cancelled", "abgeschlossen"),
   "storno": ("storno", "Storno"),
   "entwurf": ("draft", "Entwurf"), "draft": ("draft", "Entwurf"),
-  "lokal": ("info", "lokal"), "local": ("info", "lokal"),
+  "lokal": ("neutral", "lokal"), "local": ("neutral", "lokal"),
   "knapp": ("warn", "knapp"), "low": ("warn", "knapp"),
+  "veraltet": ("neutral", "veraltet"), "abweichend": ("warn", "abweichend"),
 } %}
 {% macro pill(status, label=none) -%}
 {%- set p = _PILLS.get(status, ("neutral", status)) -%}
@@ -75,13 +76,18 @@
 {#- Live-search form: GET fallback without JavaScript, htmx swaps the region #results.
     A {% call %} block adds more controls (filters) after the search field; those then
     also trigger on `change`. -#}
-{% macro search_form(action, q, label="Suche", placeholder="Suchen …") -%}
+{% macro search_form(action, q, label="Suche", placeholder=none) -%}
+{#- The label stays for screen readers; the visible hint is the placeholder next to the search
+    icon (Bambuddy style): "Suche (Firma, Name oder Ort)" -> "Firma, Name oder Ort suchen …" -#}
+{%- if placeholder is none -%}
+  {%- set placeholder = (label[7:-1] ~ " suchen …") if label.startswith("Suche (") and label.endswith(")") else "Suchen …" -%}
+{%- endif %}
 <form class="search-form" method="get" action="{{ action }}" role="search"
       hx-get="{{ action }}" hx-target="#results" hx-push-url="true" hx-sync="this:replace"
       hx-trigger="input changed delay:250ms, search{% if caller is defined %}, change{% endif %}">
   <label class="field search-field">
-    <span class="field-label">{{ label }}</span>
-    <input type="search" name="q" value="{{ q }}" placeholder="{{ placeholder }}" maxlength="100" autocomplete="off">
+    <span class="field-label visually-hidden">{{ label }}</span>
+    <span class="search-box">{{ icon("search") }}<input type="search" name="q" value="{{ q }}" placeholder="{{ placeholder }}" maxlength="100" autocomplete="off"></span>
   </label>
   {% if caller is defined %}{{ caller() }}{% endif %}
   <button type="submit" class="primary search-submit">{{ icon("search") }}<span>Suchen</span></button>

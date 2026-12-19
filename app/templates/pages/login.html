@@ -4,6 +4,7 @@
 {% block content %}
 <section class="card narrow auth-card">
   <h1>Anmelden</h1>
+  <p class="auth-sub">Melde dich mit deinem Benutzerkonto an.</p>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="/login">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

@@ -7,30 +7,47 @@
   <a class="button primary" href="/rechnungen/neu">{{ m.icon("plus") }}<span>Neue Rechnung</span></a>
 {% endcall %}
 
-<div class="kpi-grid">
-  <a class="kpi kpi-positive" href="/rechnungen?status=offen">
-    <span class="kpi-label">Offen</span>
-    <span class="kpi-value"><span data-stat="open-count">{{ open_count }}</span> · <span data-stat="open-sum">{{ format_eur(open_sum) }}</span></span>
-  </a>
-  <a class="kpi{% if overdue_count %} kpi-alert{% endif %}" href="/rechnungen?status=ueberfaellig">
-    <span class="kpi-label">Überfällig</span>
-    <span class="kpi-value"><span data-stat="overdue-count">{{ overdue_count }}</span></span>
-    <span class="kpi-sub" data-stat="overdue-sum">{{ format_eur(overdue_sum) }}</span>
-  </a>
-  <a class="kpi" href="/rechnungen?status=entwurf">
-    <span class="kpi-label">Entwürfe</span>
-    <span class="kpi-value"><span data-stat="draft-count">{{ drafts }}</span></span>
-  </a>
-  <a class="kpi{% if low_sorts %} kpi-alert{% endif %}" href="/filament">
-    <span class="kpi-label">Filament knapp</span>
-    <span class="kpi-value"><span data-stat="filament-low-count">{{ low_sorts|length }}</span> {{ "Sorte" if low_sorts|length == 1 else "Sorten" }}</span>
-    {% if low_sorts %}<span class="kpi-sub">{% for s in low_sorts[:2] %}{{ s.material }} {{ s.color }}{% if not loop.last %}, {% endif %}{% endfor %}{% if low_sorts|length > 2 %} …{% endif %}</span>{% endif %}
-  </a>
-  <a class="kpi{% if low_stock %} kpi-alert{% endif %}" href="/zubehoer">
-    <span class="kpi-label">Zubehör knapp</span>
-    <span class="kpi-value"><span data-stat="accessory-low-count">{{ low_stock|length }}</span> {{ "Teil" if low_stock|length == 1 else "Teile" }}</span>
-  </a>
-</div>
+{#- Overview like Bambuddy's printer header: the open amount as the big figure, a thin bar
+    with the overdue share of it, then compact stat panels. -#}
+{%- set late_share = ("%.1f"|format(overdue_sum / open_sum * 100)) if open_sum else "0" %}
+<section class="card overview" aria-labelledby="h-overview">
+  <h2 id="h-overview">Offen</h2>
+  <div class="overview-head">
+    <a class="overview-figure" href="/rechnungen?status=offen">
+      <span class="overview-count" data-stat="open-count">{{ open_count }}</span>
+      <span class="overview-unit">{{ "Rechnung" if open_count == 1 else "Rechnungen" }}</span>
+      <span class="overview-sum" data-stat="open-sum">{{ format_eur(open_sum) }}</span>
+    </a>
+  </div>
+  {% if open_count %}
+  <span class="meter is-open" aria-hidden="true"><span style="width: {{ late_share }}%"></span></span>
+  <p class="overview-note">{% if overdue_count %}<span class="is-late">{{ format_eur(overdue_sum) }} überfällig</span> · {{ format_eur(open_sum - overdue_sum) }} im Zahlungsziel{% else %}Alles im Zahlungsziel – nichts überfällig.{% endif %}</p>
+  {% else %}
+  <p class="overview-note">Keine offenen Rechnungen.</p>
+  {% endif %}
+  <div class="stat-grid">
+    <a class="stat{% if overdue_count %} is-alert{% endif %}" href="/rechnungen?status=ueberfaellig">
+      <span class="stat-label">Überfällig</span>
+      <span class="stat-value"><span data-stat="overdue-count">{{ overdue_count }}</span></span>
+      <span class="stat-sub" data-stat="overdue-sum">{{ format_eur(overdue_sum) }}</span>
+    </a>
+    <a class="stat" href="/rechnungen?status=entwurf">
+      <span class="stat-label">Entwürfe</span>
+      <span class="stat-value"><span data-stat="draft-count">{{ drafts }}</span></span>
+      <span class="stat-sub">noch nicht finalisiert</span>
+    </a>
+    <a class="stat{% if low_sorts %} is-warn{% endif %}" href="/filament">
+      <span class="stat-label">Filament knapp</span>
+      <span class="stat-value"><span data-stat="filament-low-count">{{ low_sorts|length }}</span> <small>{{ "Sorte" if low_sorts|length == 1 else "Sorten" }}</small></span>
+      <span class="stat-sub">{% if low_sorts %}{% for s in low_sorts[:2] %}{{ s.material }} {{ s.color }}{% if not loop.last %}, {% endif %}{% endfor %}{% if low_sorts|length > 2 %} …{% endif %}{% else %}alles ausreichend{% endif %}</span>
+    </a>
+    <a class="stat{% if low_stock %} is-warn{% endif %}" href="/zubehoer">
+      <span class="stat-label">Zubehör knapp</span>
+      <span class="stat-value"><span data-stat="accessory-low-count">{{ low_stock|length }}</span> <small>{{ "Teil" if low_stock|length == 1 else "Teile" }}</small></span>
+      <span class="stat-sub">{% if low_stock %}unter Mindestbestand{% else %}alles ausreichend{% endif %}</span>
+    </a>
+  </div>
+</section>
 
 {% if low_stock %}
 <section class="card">

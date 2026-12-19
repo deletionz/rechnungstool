@@ -122,9 +122,11 @@
 
 <aside class="editor-pane preview-pane" id="pane-preview" role="tabpanel" aria-labelledby="tab-preview">
   <h2 class="preview-title">Vorschau <span class="hint">(live)</span></h2>
+  <div class="preview-stage">
   <div class="preview-sheet" data-preview-sheet>
     <div id="preview" class="preview-slot" hx-get="{{ base_url }}/vorschau" hx-trigger="load, invoice-saved from:body"
          hx-swap="innerHTML" hx-sync="this:replace"></div>
+  </div>
   </div>
   <noscript><p class="hint">Die Vorschau braucht JavaScript.</p></noscript>
 </aside>

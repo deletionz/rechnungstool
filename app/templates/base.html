@@ -19,10 +19,11 @@
     <button type="button" class="menu-button" data-menu-toggle aria-controls="sidebar" aria-expanded="false">
       <span class="when-closed">{{ m.icon("menu") }}</span><span class="when-open">{{ m.icon("x") }}</span><span class="visually-hidden">Menü</span>
     </button>
+    <span class="brand-mark" aria-hidden="true">{{ m.icon("file-text") }}</span>
     <span class="mobilebar-title">{{ active.label }}</span>
   </header>
   <aside id="sidebar" class="sidebar">
-    <a class="brand" href="/">Rechnungstool</a>
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">{{ m.icon("file-text") }}</span><span>Rechnungs<span class="brand-accent">tool</span></span></a>
     <nav class="nav" aria-label="Hauptnavigation">
       <ul>
         {% for key, href, label, icon_name in NAV %}
@@ -44,7 +45,7 @@
   </aside>
   {% else %}
   <header class="plainbar">
-    <a class="brand" href="/">Rechnungstool</a>
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">{{ m.icon("file-text") }}</span><span>Rechnungs<span class="brand-accent">tool</span></span></a>
   </header>
   {% endif %}
   <main class="content" id="main">

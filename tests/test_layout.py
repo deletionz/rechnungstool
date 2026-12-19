@@ -216,9 +216,14 @@ def test_css_has_no_forbidden_effects():
 
 def test_css_uses_the_chosen_palette():
     css = (STATIC / "app.css").read_text(encoding="utf-8").lower()
-    for color in ("#131821", "#18202b", "#1a2230", "#26303d", "#1f2733", "#dfe5ee", "#a9b4c3",
-                  "#8fc1e8", "#9fd1b0", "#eda4a4", "#f6f7f9", "#ffffff", "#1b2430"):
+    # Bambuddy colour world (user decision, Task 9b): background, surfaces, lines, text, muted,
+    # Bambu green, Bambuddy blue (darkened for AA), red, amber; light variant
+    for color in ("#181c20", "#262c32", "#1e2328", "#363e46", "#f0f4f8", "#9aa5b1", "#00ae42",
+                  "#2f6fdb", "#60a5fa", "#f87171", "#facc15", "#f4f6f8", "#ffffff", "#d6dce2",
+                  "#1a1f24"):  # fmt: skip
         assert color in css, color
+    for old in ("#131821", "#1a2230", "#8fc1e8", "#9fd1b0", "#3b78ab"):  # Stil C is gone
+        assert old not in css, old
     assert "prefers-color-scheme: dark" in css
     assert '[data-theme="dark"]' in css and '[data-theme="light"]' in css
     assert "tabular-nums" in css and "@media (max-width: 767" in css
@@ -238,8 +243,8 @@ def test_button_colour_meets_aa_in_every_palette():
     blocks = [_block(css, ":root {"), _block(css, ':root[data-theme="dark"] {'),
               _block(css, ':root:not([data-theme="light"]) {')]
     for block in blocks:
-        assert "--btn: #3b78ab;" in _tokens(block)
-    assert "--btn: #3f7fb5" not in css
+        assert "--btn: #2f6fdb;" in _tokens(block)  # white text 4.75:1 (AA)
+    assert "--btn: #3b82f6" not in css  # Bambuddy's own blue: only 3.68:1 with white text
 
 
 def test_dark_palette_blocks_are_identical():

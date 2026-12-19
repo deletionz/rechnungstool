@@ -6,16 +6,20 @@
      rows) %}
   {%- if key == "brand" %}{{ r.brand or "–" }}
   {%- elif key == "material" %}{{ r.material }}{% if r.subtype %} {{ r.subtype }}{% endif %}
-  {%- elif key == "color" %}{% set d = dot(r.rgba) %}{% if d %}<span class="color-dot" style="background:{{ d }}" aria-hidden="true"></span>{% endif %}{{ r.color or "–" }}
+  {%- elif key == "color" %}{% set d = dot(r.rgba) %}<span class="swatch"><span class="swatch-color{% if not d %} is-unknown{% endif %}"{% if d %} style="background:{{ d }}"{% endif %} aria-hidden="true"></span><span>{{ r.color or "–" }}</span></span>
   {%- elif key == "spools" %}{{ r.spool_count if r.source == "bambuddy" else "–" }}
-  {%- elif key == "rest" %}{{ "–" if r.remaining_g is none else r.remaining_g }}
+  {%- elif key == "rest" %}{% if r.remaining_g is none %}–{% else %}
+    {#- level bar like Bambuddy's AMS slot, measured in 1-kg spools (at least one per spool) -#}
+    {%- set spools = [r.spool_count, (r.remaining_g + 999) // 1000, 1]|max %}
+    {%- set pct = [r.remaining_g * 100 // (spools * 1000), 100]|min -%}
+    <span class="level"><span>{{ r.remaining_g }}</span><span class="meter{% if r.id in low_ids %} is-low{% endif %}" aria-hidden="true"><span style="width: {{ pct }}%"></span></span></span>{% endif %}
   {%- elif key == "price" %}{{ price(r.price_per_kg) }}
-  {%- elif key == "flags" %}
+  {%- elif key == "flags" %}<span class="flags">
     {%- if r.source == "local" %}{{ m.pill("lokal") }} {% endif %}
     {%- if r.source == "local" and r.key in bambuddy_keys %}{{ m.pill("überschrieben", "überschrieben") }} {% endif %}
-    {%- if r.stale %}{{ m.pill("storniert", "nicht mehr in Bambuddy") }} {% endif %}
-    {%- if r.price_mismatch %}{{ m.pill("überfällig", "Preise weichen ab") }} {% endif %}
-    {%- if r.id in low_ids %}{{ m.pill("knapp") }}{% endif %}
+    {%- if r.stale %}{{ m.pill("veraltet", "nicht mehr in Bambuddy") }} {% endif %}
+    {%- if r.price_mismatch %}{{ m.pill("abweichend", "Preise weichen ab") }} {% endif %}
+    {%- if r.id in low_ids %}{{ m.pill("knapp") }}{% endif %}</span>
   {%- else %}{% call m.row_actions() %}
     {%- if r.source == "local" %}<a href="/filament/{{ r.id }}">Bearbeiten</a>{% endif %}
     {%- if r.source == "local" or r.stale %}<a href="/filament/{{ r.id }}/loeschen">Löschen</a>{% endif %}
