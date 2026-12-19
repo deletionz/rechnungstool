@@ -1,39 +1,63 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Start – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Start</h1>
-<section class="card">
-  <div class="actions">
-    <form method="post" action="/rechnungen/neu">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="primary">Neue Rechnung</button>
-    </form>
-    <a class="button primary" href="/artikel/neu">Neuer Artikel</a>
-  </div>
-</section>
-<section class="card">
-  <h2>Rechnungen</h2>
-  <ul class="list">
-    <li><a href="/rechnungen?status=offen">Offen</a>:
-      <strong data-stat="open-count">{{ open_count }}</strong> ·
-      <strong data-stat="open-sum">{{ format_eur(open_sum) }}</strong></li>
-    <li><a href="/rechnungen?status=ueberfaellig">Überfällig</a>:
-      <strong data-stat="overdue-count">{{ overdue_count }}</strong> ·
-      <strong data-stat="overdue-sum">{{ format_eur(overdue_sum) }}</strong></li>
-    <li><a href="/rechnungen?status=entwurf">Entwürfe</a>:
-      <strong data-stat="draft-count">{{ drafts }}</strong></li>
-  </ul>
-</section>
+{% call m.page_header("Start") %}
+  <a class="button" href="/artikel/neu">{{ m.icon("plus") }}<span>Neuer Artikel</span></a>
+  <form method="post" action="/rechnungen/neu">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="primary">{{ m.icon("plus") }}<span>Neue Rechnung</span></button>
+  </form>
+{% endcall %}
+
+<div class="kpi-grid">
+  <a class="kpi kpi-positive" href="/rechnungen?status=offen">
+    <span class="kpi-label">Offen</span>
+    <span class="kpi-value"><span data-stat="open-count">{{ open_count }}</span> · <span data-stat="open-sum">{{ format_eur(open_sum) }}</span></span>
+  </a>
+  <a class="kpi{% if overdue_count %} kpi-alert{% endif %}" href="/rechnungen?status=ueberfaellig">
+    <span class="kpi-label">Überfällig</span>
+    <span class="kpi-value"><span data-stat="overdue-count">{{ overdue_count }}</span></span>
+    <span class="kpi-sub" data-stat="overdue-sum">{{ format_eur(overdue_sum) }}</span>
+  </a>
+  <a class="kpi" href="/rechnungen?status=entwurf">
+    <span class="kpi-label">Entwürfe</span>
+    <span class="kpi-value"><span data-stat="draft-count">{{ drafts }}</span></span>
+  </a>
+  <a class="kpi{% if low_sorts %} kpi-alert{% endif %}" href="/filament">
+    <span class="kpi-label">Filament knapp</span>
+    <span class="kpi-value"><span data-stat="filament-low-count">{{ low_sorts|length }}</span> {{ "Sorte" if low_sorts|length == 1 else "Sorten" }}</span>
+    {% if low_sorts %}<span class="kpi-sub">{% for s in low_sorts[:2] %}{{ s.material }} {{ s.color }}{% if not loop.last %}, {% endif %}{% endfor %}{% if low_sorts|length > 2 %} …{% endif %}</span>{% endif %}
+  </a>
+  <a class="kpi{% if low_stock %} kpi-alert{% endif %}" href="/zubehoer">
+    <span class="kpi-label">Zubehör knapp</span>
+    <span class="kpi-value"><span data-stat="accessory-low-count">{{ low_stock|length }}</span> {{ "Teil" if low_stock|length == 1 else "Teile" }}</span>
+  </a>
+</div>
+
+{% if low_stock %}
 <section class="card">
   <h2>Zubehör unter Mindestbestand</h2>
-  {% if low_stock %}
   <ul class="list">
     {% for a in low_stock %}
-    <li><a href="/zubehoer/{{ a.id }}">{{ a.name }}</a>: {{ a.stock }} von mindestens {{ a.min_stock }}</li>
+    <li><a href="/zubehoer/{{ a.id }}">{{ a.name }}</a> <span class="hint">{{ a.stock }} von mindestens {{ a.min_stock }}</span></li>
     {% endfor %}
   </ul>
-  {% else %}
-  <p class="hint">Alles ausreichend vorrätig.</p>
-  {% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="section-head">
+    <h2>Letzte Rechnungen</h2>
+    <a href="/rechnungen">Alle Rechnungen</a>
+  </div>
+  {% call(row, key) m.data_table(
+       [("number", "Nr."), ("date", "Datum"), ("customer", "Kunde"), ("amount", "Betrag", "num"), ("status", "Status")],
+       latest, empty="Noch keine Rechnung abgeschlossen.", id="latest-invoices") %}
+    {%- if key == "number" %}<a href="/rechnungen/{{ row.id }}">{{ row.number }}</a>
+    {%- elif key == "status" %}{{ m.pill(row.status, row.label) }}
+    {%- elif key == "customer" %}{{ row.customer or "–" }}
+    {%- else %}{{ row[key] }}{% endif -%}
+  {% endcall %}
 </section>
 {% endblock %}

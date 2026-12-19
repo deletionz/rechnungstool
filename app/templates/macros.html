@@ -1,0 +1,71 @@
+{#- Design-system macros. Import with: {% import "macros.html" as m %} -#}
+
+{% macro icon(name, label=none) -%}
+<svg class="icon" width="20" height="20" {% if label %}role="img" aria-label="{{ label }}"{% else %}aria-hidden="true"{% endif %} focusable="false"><use href="/static/icons.svg#{{ name }}"/></svg>
+{%- endmacro %}
+
+{#- Page title with the main action on the right. `action` = (href, label[, icon]) for a link;
+    a {% call %} block replaces it (e.g. a POST form). -#}
+{% macro page_header(title, action=none) -%}
+<div class="page-header">
+  <h1>{{ title }}</h1>
+  {% if caller is defined %}<div class="page-actions">{{ caller() }}</div>
+  {% elif action %}<div class="page-actions"><a class="button primary" href="{{ action[0] }}">{% if action|length > 2 %}{{ icon(action[2]) }}{% endif %}<span>{{ action[1] }}</span></a></div>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{#- Status pill. Keys: German words or the internal status values. -#}
+{% set _PILLS = {
+  "offen": ("open", "offen"), "open": ("open", "offen"),
+  "überfällig": ("overdue", "überfällig"), "ueberfaellig": ("overdue", "überfällig"), "overdue": ("overdue", "überfällig"),
+  "bezahlt": ("paid", "bezahlt"), "paid": ("paid", "bezahlt"),
+  "storniert": ("cancelled", "storniert"), "cancelled": ("cancelled", "storniert"),
+  "abgeschlossen": ("cancelled", "abgeschlossen"), "closed": ("cancelled", "abgeschlossen"),
+  "storno": ("storno", "Storno"),
+  "entwurf": ("draft", "Entwurf"), "draft": ("draft", "Entwurf"),
+  "lokal": ("info", "lokal"), "local": ("info", "lokal"),
+  "knapp": ("warn", "knapp"), "low": ("warn", "knapp"),
+} %}
+{% macro pill(status, label=none) -%}
+{%- set p = _PILLS.get(status, ("neutral", status)) -%}
+<span class="pill pill-{{ p[0] }}">{{ label or p[1] }}</span>
+{%- endmacro %}
+
+{#- Table that becomes one card per row below 768 px.
+    columns: list of (key, label) or (key, label, css class, e.g. "num").
+    rows: any objects; each cell shows row[key], or what a {% call(row, key) %} block returns. -#}
+{% macro data_table(columns, rows, empty="Keine Einträge.", id=none) -%}
+{% if rows %}
+<table class="data-table"{% if id %} id="{{ id }}"{% endif %}>
+  <thead>
+    <tr>{% for col in columns %}<th scope="col"{% if col|length > 2 and col[2] %} class="{{ col[2] }}"{% endif %}>{{ col[1] }}</th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      {%- for col in columns %}
+      <td data-label="{{ col[1] }}"{% if col|length > 2 and col[2] %} class="{{ col[2] }}"{% endif %}>{% if caller is defined %}{{ caller(row, col[0]) }}{% else %}{{ row[col[0]] }}{% endif %}</td>
+      {%- endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="hint empty"{% if id %} id="{{ id }}"{% endif %}>{{ empty }}</p>
+{% endif %}
+{%- endmacro %}
+
+{#- Labelled input with error message (replaces the older per-page field macros). -#}
+{% macro field(name, label, type="text", value="", error="", required=false, inputmode=none,
+               autocomplete="off", suffix="", hint="") -%}
+<label class="field">
+  <span class="field-label">{{ label }}{% if suffix %} ({{ suffix }}){% endif %}</span>
+  <input type="{{ type }}" name="{{ name }}" autocomplete="{{ autocomplete }}"
+         {% if inputmode %}inputmode="{{ inputmode }}"{% endif %}
+         {% if type != "password" %}value="{{ value }}"{% endif %}
+         {% if required %}required{% endif %}{% if error %} aria-invalid="true"{% endif %}>
+  {% if hint %}<span class="hint">{{ hint }}</span>{% endif %}
+  {% if error %}<span class="error" role="alert">{{ error }}</span>{% endif %}
+</label>
+{%- endmacro %}

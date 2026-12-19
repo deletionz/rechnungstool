@@ -1,35 +1,86 @@
+{% import "macros.html" as m -%}
 <!doctype html>
-<html lang="de">
+<html lang="de" class="no-js"{% if theme in ("light", "dark") %} data-theme="{{ theme }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Rechnungstool{% endblock %}</title>
   <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"404|409|422","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
+  <script>document.documentElement.classList.replace("no-js", "js");</script>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
 </head>
-<body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'>
-  <header class="topbar">
-    <a class="brand" href="/">Rechnungstool</a>
-    {% if user %}
-    <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-label="Menü">
-    <label for="nav-toggle" class="nav-burger" aria-hidden="true">Menü</label>
-    <nav class="nav">
-      <a href="/rechnungen">Rechnungen</a>
-      <a href="/kunden">Kunden</a>
-      <a href="/artikel">Artikel</a>
-      <a href="/filament">Filament</a>
-      <a href="/zubehoer">Zubehör</a>
-      <a href="/einstellungen">Einstellungen</a>
-      <form method="post" action="/logout">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="link-button">Abmelden</button>
-      </form>
-    </nav>
-    {% endif %}
+<body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}' class="{{ 'has-sidebar' if user else 'no-sidebar' }}">
+  <a class="skip-link" href="#main">Zum Inhalt springen</a>
+  {% if user %}
+  {% set active = namespace(label="Rechnungstool") %}
+  {% for key, href, label, icon_name in NAV %}{% if key == nav_active %}{% set active.label = label %}{% endif %}{% endfor %}
+  <header class="mobilebar">
+    <button type="button" class="menu-button" data-menu-toggle aria-controls="sidebar" aria-expanded="false">
+      <span class="when-closed">{{ m.icon("menu") }}</span><span class="when-open">{{ m.icon("x") }}</span><span class="visually-hidden">Menü</span>
+    </button>
+    <span class="mobilebar-title">{{ active.label }}</span>
   </header>
-  <main class="container">
+  <aside id="sidebar" class="sidebar">
+    <a class="brand" href="/">Rechnungstool</a>
+    <nav class="nav" aria-label="Hauptnavigation">
+      <ul>
+        {% for key, href, label, icon_name in NAV %}
+        <li><a href="{{ href }}"{% if key == nav_active %} aria-current="page"{% endif %}>{{ m.icon(icon_name) }}<span>{{ label }}</span></a></li>
+        {% endfor %}
+      </ul>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="theme-switch" role="group" aria-label="Farbschema">
+        {% for value, label, icon_name in (("light", "Hell", "sun"), ("dark", "Dunkel", "moon"), ("system", "System", "monitor")) %}
+        <button type="button" data-theme-choice="{{ value }}" aria-pressed="{{ 'true' if theme == value else 'false' }}" title="{{ label }}">{{ m.icon(icon_name) }}<span class="visually-hidden">{{ label }}</span></button>
+        {% endfor %}
+      </div>
+      <form method="post" action="/logout" class="logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="nav-button">{{ m.icon("logout") }}<span>Abmelden</span></button>
+      </form>
+    </div>
+  </aside>
+  {% else %}
+  <header class="plainbar">
+    <a class="brand" href="/">Rechnungstool</a>
+  </header>
+  {% endif %}
+  <main class="content" id="main">
     {% block content %}{% endblock %}
   </main>
+  <script>
+    (function () {
+      var root = document.documentElement;
+      document.addEventListener("click", function (event) {
+        var choice = event.target.closest("[data-theme-choice]");
+        if (choice) {
+          var value = choice.getAttribute("data-theme-choice");
+          document.cookie = "rt_theme=" + value + "; Max-Age=31536000; Path=/; SameSite=Lax";
+          if (value === "system") { root.removeAttribute("data-theme"); } else { root.setAttribute("data-theme", value); }
+          document.querySelectorAll("[data-theme-choice]").forEach(function (b) {
+            b.setAttribute("aria-pressed", b === choice ? "true" : "false");
+          });
+          return;
+        }
+        var toggle = event.target.closest("[data-menu-toggle]");
+        if (toggle) {
+          var open = toggle.getAttribute("aria-expanded") !== "true";
+          toggle.setAttribute("aria-expanded", open ? "true" : "false");
+          document.body.classList.toggle("menu-open", open);
+          if (open) { var first = document.querySelector("#sidebar a"); if (first) { first.focus(); } }
+        }
+      });
+      document.addEventListener("keydown", function (event) {
+        var toggle = document.querySelector("[data-menu-toggle]");
+        if (event.key === "Escape" && toggle && toggle.getAttribute("aria-expanded") === "true") {
+          toggle.setAttribute("aria-expanded", "false");
+          document.body.classList.remove("menu-open");
+          toggle.focus();
+        }
+      });
+    })();
+  </script>
 </body>
 </html>

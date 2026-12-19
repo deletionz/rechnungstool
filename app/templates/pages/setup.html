@@ -1,17 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Ersteinrichtung – Rechnungstool{% endblock %}
+{% import "macros.html" as m %}
 {% macro field(name, label, type="text", autocomplete="off", required=false, inputmode=none) %}
-<label>{{ label }}
-  <input type="{{ type }}" name="{{ name }}" autocomplete="{{ autocomplete }}"
-         {% if inputmode %}inputmode="{{ inputmode }}"{% endif %}
-         {% if type != "password" %}value="{{ values.get(name, '') }}"{% endif %}
-         {% if required %}required{% endif %}>
-  {% if errors.get(name) %}<span class="error" role="alert">{{ errors[name] }}</span>{% endif %}
-</label>
+{{ m.field(name, label, type=type, value=values.get(name, ''), error=errors.get(name, ''),
+           required=required, inputmode=inputmode, autocomplete=autocomplete) }}
 {% endmacro %}
 {% block content %}
+<h1>Ersteinrichtung</h1>
 <section class="card">
-  <h1>Ersteinrichtung</h1>
   <p>Willkommen! Lege dein Benutzerkonto und deine Firmendaten an. Alles lässt sich später in den Einstellungen ändern.</p>
   <form method="post" action="/setup">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
