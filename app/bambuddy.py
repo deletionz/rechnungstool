@@ -66,6 +66,20 @@ class CatalogFilament:
 
 
 @dataclass(frozen=True)
+class Spool:
+    id: int
+    brand: str
+    material: str
+    subtype: str
+    color_name: str
+    rgba: str | None
+    label_weight: int | None
+    weight_used: Decimal
+    cost_per_kg: Decimal | None  # None = no price (missing, null or 0)
+    archived: bool
+
+
+@dataclass(frozen=True)
 class _Reply:
     status: int
     content_type: str
@@ -82,6 +96,9 @@ THUMBNAIL_PAUSE_SECONDS = 30.0
 # Bambuddy would otherwise cost one timeout per request (draft, list, each htmx update).
 _CATALOG_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
 CATALOG_PAUSE_SECONDS = 60.0
+# Same for the spool inventory (filament page, pricing): one timeout per pause window.
+_SPOOLS_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
+SPOOLS_PAUSE_SECONDS = 60.0
 
 
 def _monotonic() -> float:
@@ -97,6 +114,7 @@ def reset_runtime_state() -> None:
     _MEDIA_TOKENS.clear()
     _THUMBNAIL_DOWN.clear()
     _CATALOG_DOWN.clear()
+    _SPOOLS_DOWN.clear()
 
 
 def archive_minutes(item: ArchiveItem) -> int | None:
@@ -163,6 +181,27 @@ def _catalog_from_json(raw: object) -> CatalogFilament | None:
     return CatalogFilament(
         id=filament_id, name=name, type=_text(raw.get("type"), 50) or "",
         brand=_text(raw.get("brand"), 100), color=_text(raw.get("color"), 50), cost_per_kg=cost,
+    )  # fmt: skip
+
+
+def _spool_from_json(raw: object) -> Spool | None:
+    """One spool; tolerant about missing/unknown fields and wrong types (None = unusable)."""
+    if not isinstance(raw, dict) or (spool_id := _int_id(raw.get("id"))) is None:
+        return None
+    label = _number(raw.get("label_weight"))
+    cost = _number(raw.get("cost_per_kg"))
+    archived = raw.get("archived") is True or bool(_text(raw.get("archived_at")))
+    return Spool(
+        id=spool_id,
+        brand=_text(raw.get("brand"), 100) or "",
+        material=_text(raw.get("material"), 50) or "",
+        subtype=_text(raw.get("subtype"), 50) or "",
+        color_name=_text(raw.get("color_name"), 100) or "",
+        rgba=_text(raw.get("rgba"), 20),
+        label_weight=None if label is None else int(label),
+        weight_used=_number(raw.get("weight_used")) or Decimal(0),
+        cost_per_kg=cost if cost else None,
+        archived=archived,
     )  # fmt: skip
 
 
@@ -255,7 +294,9 @@ class BambuddyClient:
             ) from None
 
     def _json_list(self, path: str, params: dict | None = None) -> list:
-        data = self._json(path, params)
+        return self._json_rows(self._json(path, params))
+
+    def _json_rows(self, data: object) -> list:
         if isinstance(data, dict) and isinstance(data.get("items"), list):
             data = data["items"]
         if not isinstance(data, list):
@@ -296,6 +337,46 @@ class BambuddyClient:
             raise
         _CATALOG_DOWN.pop(self.base_url, None)
         return [item for raw in rows if (item := _catalog_from_json(raw)) is not None]
+
+    def spools_paused(self) -> str | None:
+        """The failure message while spool requests are paused (after a transport/auth failure)."""
+        paused = _SPOOLS_DOWN.get(self.base_url)
+        if paused is not None and _monotonic() < paused[0]:
+            return paused[1]
+        return None
+
+    def list_spools(self, include_archived: bool = True) -> list[Spool]:
+        """The spool inventory. After a transport/authentication failure it is not requested
+        again for `SPOOLS_PAUSE_SECONDS`. Malformed spools are skipped with a warning."""
+        message = self.spools_paused()
+        if message is not None:
+            error = BambuddyError(message)
+            if self.last_error is None:
+                self.last_error = error
+            raise error
+        try:
+            reply = self._send(
+                "GET", "/inventory/spools", params={"include_archived": str(include_archived).lower()}
+            )
+            if reply.status == 403:
+                raise self._fail(
+                    "Der API-Key darf das Spuleninventar nicht lesen "
+                    "(Rechte in Bambuddy prüfen)."
+                )
+            rows = self._json_rows(self._parse_json(self._check(reply)))
+        except BambuddyError as exc:
+            if self.last_error is not None:  # transport or authentication problem
+                _SPOOLS_DOWN[self.base_url] = (_monotonic() + SPOOLS_PAUSE_SECONDS, str(exc))
+            raise
+        _SPOOLS_DOWN.pop(self.base_url, None)
+        spools = []
+        for raw in rows:
+            spool = _spool_from_json(raw)
+            if spool is None:
+                log.warning("Bambuddy: Spule übersprungen (unbrauchbare Daten).")
+            else:
+                spools.append(spool)
+        return spools
 
     def test_connection(self) -> str:
         """Raises BambuddyError if Bambuddy does not accept URL and key."""

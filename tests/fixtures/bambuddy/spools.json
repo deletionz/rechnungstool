@@ -1,0 +1,16 @@
+[
+  {"id": 1, "brand": "Musterfila", "material": "PLA", "subtype": "Basic", "color_name": "Schwarz",
+   "rgba": "000000FF", "label_weight": 1000, "weight_used": 250.5, "cost_per_kg": 19.99,
+   "archived_at": null, "extra_unknown": {"a": 1}},
+  {"id": 2, "brand": " musterfila ", "material": "pla", "subtype": "Basic", "color_name": "SCHWARZ",
+   "rgba": "000000FF", "label_weight": 1000, "weight_used": 0, "cost_per_kg": 15,
+   "archived_at": null},
+  {"id": 3, "brand": "Musterfila", "material": "PETG", "subtype": "", "color_name": null,
+   "rgba": "808080FF", "label_weight": 1000, "weight_used": 1200, "cost_per_kg": null,
+   "archived_at": null},
+  {"id": 4, "brand": "Musterfila", "material": "TPU", "subtype": "", "color_name": "Rot",
+   "rgba": "FF0000FF", "label_weight": 500, "weight_used": 100, "cost_per_kg": 29.5,
+   "archived_at": "2026-01-02T10:00:00"},
+  "kaputt",
+  {"brand": "Ohne Id", "material": "PLA"}
+]

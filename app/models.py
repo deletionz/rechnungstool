@@ -80,6 +80,7 @@ class AppSettings(Base):
 
     filament_low_grams: Mapped[int] = mapped_column(default=250)  # "knapp" below this
     filament_sync_note: Mapped[str | None]  # reason of the last failed Bambuddy sync
+    filament_synced_at: Mapped[datetime | None]  # last successful spool sync (even with 0 spools)
 
 
 class LocalFilament(Base):
