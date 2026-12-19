@@ -3,5 +3,5 @@
     {% for a in accessories %}<option value="{{ a.id }}" {% if acc_id == a.id|string %}selected{% endif %}>{{ a.name }} ({{ format_eur(a.unit_cost) }})</option>{% endfor %}
   </select>
   <input name="acc_qty" value="{{ qty }}" inputmode="numeric" aria-label="Menge je Stück" autocomplete="off">
-  <button type="button" hx-on:click="var f=this.closest('#print-part'); this.closest('.row').remove(); htmx.trigger(f, 'change')">Entfernen</button>
+  <button type="button" class="secondary" hx-on:click="var f=this.closest('#print-part'); this.closest('.row').remove(); htmx.trigger(f, 'change')">Entfernen</button>
 </div>

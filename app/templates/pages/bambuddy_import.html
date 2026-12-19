@@ -1,8 +1,9 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% from "partials/settings_fields.html" import field with context %}
 {% block title %}Aus Bambuddy übernehmen – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Aus Bambuddy übernehmen</h1>
+{{ m.page_header("Aus Bambuddy übernehmen") }}
 <p class="hint">Dieses Archiv ist noch kein Produkt. Lege ein neues Produkt an oder ordne das Archiv
    einem vorhandenen Produkt zu.</p>
 
@@ -22,14 +23,14 @@
       {{ field("labor_minutes", "Arbeitszeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("pieces_per_plate", "Stück pro Platte", inputmode="numeric", required=true) }}
       {% include "partials/filament_select.html" %}
-      <label><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
-      <h3>Kalkulation</h3>
+      <label class="check"><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
+      <h2>Kalkulation</h2>
       {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}
     </div>
     {% if invoice %}
-    <label>Menge auf der Rechnung
-      <input type="text" name="quantity" inputmode="numeric" value="{{ quantity }}">
-      {% if errors.get("quantity") %}<span class="error" role="alert">{{ errors["quantity"] }}</span>{% endif %}
+    <label class="field"><span class="field-label">Menge auf der Rechnung</span>
+      <input type="text" name="quantity" inputmode="numeric" value="{{ quantity }}"{% if errors.get("quantity") %} aria-invalid="true" aria-describedby="f-quantity-error"{% endif %}>
+      {% if errors.get("quantity") %}<span class="error" id="f-quantity-error" role="alert">{{ errors["quantity"] }}</span>{% endif %}
     </label>
     {% endif %}
     <p class="hint">Verschleiß, Rabatt, Zubehör und weitere Einstellungen lassen sich später am Artikel ändern.</p>
@@ -44,18 +45,18 @@
   <form method="post" action="/bambuddy/import/{{ archive_id }}/zuordnen">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="rechnung" value="{{ invoice.id if invoice else '' }}">
-    <label>Produkt
+    <label class="field"><span class="field-label">Produkt</span>
       <select name="article_id">
         <option value="">– bitte wählen –</option>
         {% for a in articles %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
       </select>
     </label>
     {% if invoice %}
-    <label>Menge auf der Rechnung
+    <label class="field"><span class="field-label">Menge auf der Rechnung</span>
       <input type="text" name="quantity" inputmode="numeric" value="{{ quantity }}">
     </label>
     {% endif %}
-    <button type="submit">Zuordnen{% if invoice %} und zur Rechnung hinzufügen{% endif %}</button>
+    <button type="submit" class="primary">Zuordnen{% if invoice %} und zur Rechnung hinzufügen{% endif %}</button>
   </form>
   {% else %}
   <p class="hint">Dieses Archiv hat keine Kennung (Hash) und lässt sich nicht zuordnen.</p>

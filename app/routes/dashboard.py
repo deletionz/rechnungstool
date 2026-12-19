@@ -8,10 +8,9 @@ from app.auth import require_user
 from app.clock import local_today
 from app.db import get_db
 from app.filament_sorts import low_sorts
-from app.invoices import is_overdue
+from app.invoices import badge, is_overdue
 from app.models import Invoice, User
 from app.numbers import format_eur
-from app.routes.invoices import badge
 from app.settings_service import get_settings
 from app.stock import low_stock
 from app.templating import render

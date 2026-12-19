@@ -1,11 +1,8 @@
-{% macro field(name, label, type="text", inputmode=none, required=false, suffix="") %}
-<label>{{ label }}{% if suffix %} ({{ suffix }}){% endif %}
-  <input type="{{ type }}" name="{{ name }}" autocomplete="off"
-         {% if inputmode %}inputmode="{{ inputmode }}"{% endif %}
-         value="{{ values.get(name, '') }}"
-         {% if required %}required{% endif %}>
-  {% if errors.get(name) %}<span class="error" role="alert">{{ errors[name] }}</span>{% endif %}
-</label>
+{% import "macros.html" as m %}
+{#- Field bound to the page's `values` / `errors` dicts (see macros.field for the markup). -#}
+{% macro field(name, label, type="text", inputmode=none, required=false, suffix="", hint="") %}
+{{ m.field(name, label, type=type, value=values.get(name, ''), error=errors.get(name, ''),
+           required=required, inputmode=inputmode, suffix=suffix, hint=hint) }}
 {% endmacro %}
 
 {% macro section_error(key) %}

@@ -1,0 +1,10 @@
+{% import "macros.html" as m %}
+{% call(a, key) m.data_table(
+     [("name", "Zubehör"), ("stock", "Bestand", "num"), ("min", "Minimum", "num"), ("cost", "Einkauf je Stück", "num"), ("state", "Hinweis")],
+     accessories, empty=("Kein Zubehör gefunden." if q else "Noch kein Zubehör angelegt.")) %}
+  {%- if key == "name" %}<a href="/zubehoer/{{ a.id }}">{{ a.name }}</a>
+  {%- elif key == "stock" %}{{ a.stock }}
+  {%- elif key == "min" %}{{ a.min_stock }}
+  {%- elif key == "cost" %}{{ format_eur(a.unit_cost) }}
+  {%- else %}{% if a.stock < a.min_stock %}<span role="status">{{ m.pill("knapp", "Unter Mindestbestand") }}</span>{% else %}–{% endif %}{% endif -%}
+{% endcall %}

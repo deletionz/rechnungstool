@@ -14,13 +14,13 @@
     {{ field("wear", "Verschleiß und Ausschuss", inputmode="decimal", required=true, suffix="%") }}
     {{ field("profit", "Gewinnaufschlag", inputmode="decimal", required=true, suffix="%") }}
     {{ field("discount", "Standard-Rabatt", inputmode="decimal", required=true, suffix="%") }}
-    <label>Rundung des Verkaufspreises
-      <select name="rounding_mode">
+    <label class="field"><span class="field-label">Rundung des Verkaufspreises</span>
+      <select name="rounding_mode"{% if errors.get("rounding_mode") %} aria-invalid="true" aria-describedby="f-rounding_mode-error"{% endif %}>
         {% for code, text in rounding_modes %}
         <option value="{{ code }}" {% if values.get("rounding_mode") == code %}selected{% endif %}>{{ text }}</option>
         {% endfor %}
       </select>
-      {% if errors.get("rounding_mode") %}<span class="error" role="alert">{{ errors["rounding_mode"] }}</span>{% endif %}
+      {% if errors.get("rounding_mode") %}<span class="error" id="f-rounding_mode-error" role="alert">{{ errors["rounding_mode"] }}</span>{% endif %}
     </label>
     {{ field("filament_low_grams", "Filament knapp ab", inputmode="numeric", required=true, suffix="g") }}
     {{ field("payment_days", "Zahlungsziel", inputmode="numeric", required=true, suffix="Tage") }}

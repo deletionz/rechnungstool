@@ -1,12 +1,13 @@
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
 from app.db import get_db
 from app.models import Customer, User
-from app.templating import render
+from app.search import clean_query, matches
+from app.templating import render, render_results
 from app.validation import customer_errors, customer_problems
 
 router = APIRouter()
@@ -66,22 +67,16 @@ def customer_list(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> Response:
+    q = clean_query(q)
     query = select(Customer).order_by(func.lower(func.coalesce(Customer.company, Customer.name)))
-    term = q.strip().lower()
-    if term:
-        like = f"%{term.replace('%', '').replace('_', '')}%"
-        query = query.where(
-            or_(
-                func.lower(func.coalesce(Customer.company, "")).like(like),
-                func.lower(Customer.name).like(like),
-                func.lower(Customer.city).like(like),
-            )
-        )
-    customers = db.scalars(query).all()
+    customers = [
+        c for c in db.scalars(query)
+        if matches(q, c.company, c.name, c.city, c.zip_code, c.email)
+    ]  # fmt: skip
     flagged = {c.id for c in customers if customer_problems(c)}
-    return render(
-        request, "pages/customers.html", user=user, customers=customers, q=q.strip(),
-        flagged=flagged,
+    return render_results(
+        request, "pages/customers.html", "partials/customers_results.html", user=user,
+        customers=customers, q=q, flagged=flagged,
     )  # fmt: skip
 
 

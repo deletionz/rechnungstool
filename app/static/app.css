@@ -333,7 +333,7 @@ a.kpi:hover { border-color: var(--btn); }
 
 /* ---------- Pills ---------- */
 
-.pill, .badge {
+.pill {
   display: inline-block;
   padding: .12rem .6rem;
   border-radius: 999px;
@@ -345,11 +345,11 @@ a.kpi:hover { border-color: var(--btn); }
   background: var(--neutral-bg);
   color: var(--muted);
 }
-.pill-open, .badge.open { background: var(--positive-bg); color: var(--positive); }
-.pill-overdue, .badge.overdue, .pill-warn { background: var(--danger-bg); color: var(--danger); }
-.pill-paid, .badge.paid { background: var(--neutral-bg); color: var(--muted); }
-.pill-cancelled, .pill-storno, .badge.cancelled, .badge.storno, .badge.closed { background: transparent; color: var(--muted); border: 1px solid var(--line); }
-.pill-draft, .badge.draft { background: transparent; color: var(--muted); border: 1px dashed var(--input-line); }
+.pill-open { background: var(--positive-bg); color: var(--positive); }
+.pill-overdue, .pill-warn { background: var(--danger-bg); color: var(--danger); }
+.pill-paid { background: var(--neutral-bg); color: var(--muted); }
+.pill-cancelled, .pill-storno { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.pill-draft { background: transparent; color: var(--muted); border: 1px dashed var(--input-line); }
 .pill-info { background: var(--info-bg); color: var(--info); }
 
 /* ---------- Tables ---------- */
@@ -514,6 +514,41 @@ dl.calc dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
 img { max-width: 100%; height: auto; }
 pre, code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9em; }
+
+/* ---------- Lists, search, forms (Task 7) ---------- */
+
+.search-form { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: flex-end; }
+.search-form .field { flex: 1 1 12rem; margin-top: 0; }
+.search-form .search-field { flex: 2 1 16rem; }
+.search-form .search-submit { margin: 0; }
+.js .search-submit { display: none; }
+
+.form-card { max-width: 40rem; }
+.form-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: 1rem; }
+.form-actions > button.primary, .form-actions > .button { margin-top: 0; }
+@media (max-width: 767.98px) {
+  .form-actions > .button, .form-actions > button { flex: 1 1 100%; }
+}
+
+.row-actions { display: inline-flex; flex-wrap: wrap; gap: 0 .25rem; justify-content: flex-end; }
+.row-actions a, .row-actions .link-button {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 .5rem;
+}
+.row-actions form { margin: 0; }
+
+label.check { display: flex; align-items: center; gap: .1rem; min-height: 44px; margin-top: .5rem; font-weight: 400; }
+.inline-form label.field { margin-top: 0; }
+.inline-form input[type="date"] { width: auto; }
+
+.notice.error { border-left-color: var(--danger); }
+details { margin: 1rem 0; }
+summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 500; }
+
+.color-dot {
+  display: inline-block; width: .9em; height: .9em; margin-right: .4em;
+  border-radius: 50%; border: 1px solid var(--input-line); vertical-align: -.1em;
+}
+.logo-preview { max-height: 5rem; max-width: 100%; }
 
 /* ---------- Login / setup ---------- */
 

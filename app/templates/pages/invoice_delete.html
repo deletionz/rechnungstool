@@ -1,13 +1,14 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Entwurf löschen – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Entwurf löschen</h1>
+{{ m.page_header("Entwurf löschen") }}
 <section class="card narrow">
   <p>Diesen Rechnungsentwurf mit allen Positionen wirklich löschen?</p>
-  <form method="post" action="/rechnungen/{{ invoice.id }}/loeschen">
+  <form method="post" action="/rechnungen/{{ invoice.id }}/loeschen" class="form-actions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="primary">Endgültig löschen</button>
-    <a href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
+    <button type="submit" class="primary danger">Endgültig löschen</button>
+    <a class="button" href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
   </form>
 </section>
 {% endblock %}

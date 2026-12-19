@@ -45,3 +45,20 @@ def render(request: Request, name: str, status_code: int = 200, **context: objec
     context.setdefault("theme", theme_from(request))
     context.setdefault("nav_active", nav_section(request.url.path))
     return templates.TemplateResponse(request, name, context, status_code=status_code)
+
+
+def wants_partial(request: Request) -> bool:
+    """True for htmx requests that swap a region (not for a history restore, which needs the page)."""
+    return (
+        request.headers.get("HX-Request") == "true"
+        and request.headers.get("HX-History-Restore-Request") != "true"
+    )
+
+
+def render_results(
+    request: Request, page: str, partial: str, status_code: int = 200, **context: object
+) -> HTMLResponse:
+    """A list page; for live search (htmx) only the result region. Responses vary by HX-Request."""
+    response = render(request, partial if wants_partial(request) else page, status_code, **context)
+    response.headers["Vary"] = "HX-Request"
+    return response

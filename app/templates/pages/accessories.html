@@ -1,24 +1,12 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Zubehör – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Zubehör und Lager</h1>
+{{ m.page_header("Zubehör und Lager", ("/zubehoer/neu", "Neues Zubehör", "plus")) }}
 <section class="card">
-  <a href="/zubehoer/neu" class="button primary">Neues Zubehör</a>
+  {{ m.search_form("/zubehoer", q, label="Suche (Name)") }}
 </section>
-<section class="card">
-  {% if accessories %}
-  <ul class="list">
-    {% for a in accessories %}
-    <li>
-      <a href="/zubehoer/{{ a.id }}"><strong>{{ a.name }}</strong></a>
-      <span>Bestand: {{ a.stock }} (Minimum {{ a.min_stock }})</span>
-      <span class="hint">{{ format_eur(a.unit_cost) }} je Stück</span>
-      {% if a.stock < a.min_stock %}<span class="error" role="status">Unter Mindestbestand</span>{% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="hint">Noch kein Zubehör angelegt.</p>
-  {% endif %}
+<section class="card" id="results" aria-live="polite">
+  {% include "partials/accessories_results.html" %}
 </section>
 {% endblock %}

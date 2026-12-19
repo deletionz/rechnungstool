@@ -1,17 +1,19 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% from "partials/settings_fields.html" import field with context %}
 {% block title %}{{ accessory.name }} – Rechnungstool{% endblock %}
 {% block content %}
-<h1>{{ accessory.name }}</h1>
+{% call m.page_header(accessory.name) %}
+  <a class="button" href="/zubehoer/{{ accessory.id }}/bearbeiten">Bearbeiten</a>
+  <a class="button danger" href="/zubehoer/{{ accessory.id }}/loeschen">Löschen</a>
+{% endcall %}
 <section class="card">
   <p>Bestand: <strong>{{ accessory.stock }}</strong> (Mindestbestand {{ accessory.min_stock }})
-    {% if accessory.stock < accessory.min_stock %}<span class="error" role="status">Unter Mindestbestand</span>{% endif %}</p>
+    {% if accessory.stock < accessory.min_stock %}<span role="status">{{ m.pill("knapp", "Unter Mindestbestand") }}</span>{% endif %}</p>
   <p class="hint">Einkaufspreis: {{ format_eur(accessory.unit_cost) }} je Stück</p>
-  <a href="/zubehoer/{{ accessory.id }}/bearbeiten">Bearbeiten</a>
-  <a href="/zubehoer/{{ accessory.id }}/loeschen">Löschen</a>
-  <a href="/zubehoer">Zurück zur Liste</a>
+  <p><a href="/zubehoer">Zurück zur Liste</a></p>
 </section>
-<section class="card">
+<section class="card form-card">
   <h2>Wareneingang / Korrektur</h2>
   <form method="post" action="/zubehoer/{{ accessory.id }}/buchung">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -22,18 +24,12 @@
 </section>
 <section class="card">
   <h2>Buchungen</h2>
-  {% if movements %}
-  <ul class="list">
-    {% for m in movements %}
-    <li>
-      <span class="hint">{{ m.created_at.strftime("%d.%m.%Y %H:%M") }}</span>
-      <strong>{{ "%+d"|format(m.quantity) }}</strong>
-      <span>{{ m.reason }}</span>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="hint">Noch keine Buchungen.</p>
-  {% endif %}
+  {% call(mv, key) m.data_table(
+       [("date", "Zeitpunkt"), ("qty", "Menge", "num"), ("reason", "Grund")],
+       movements, empty="Noch keine Buchungen.") %}
+    {%- if key == "date" %}{{ mv.created_at.strftime("%d.%m.%Y %H:%M") }}
+    {%- elif key == "qty" %}<strong>{{ "%+d"|format(mv.quantity) }}</strong>
+    {%- else %}{{ mv.reason }}{% endif -%}
+  {% endcall %}
 </section>
 {% endblock %}

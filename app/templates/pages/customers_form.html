@@ -1,9 +1,11 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% from "partials/settings_fields.html" import field with context %}
-{% block title %}{{ "Kunde bearbeiten" if customer else "Neuer Kunde" }} – Rechnungstool{% endblock %}
+{% set heading = "Kunde bearbeiten" if customer else "Neuer Kunde" %}
+{% block title %}{{ heading }} – Rechnungstool{% endblock %}
 {% block content %}
-<h1>{{ "Kunde bearbeiten" if customer else "Neuer Kunde" }}</h1>
-<section class="card">
+{{ m.page_header(heading) }}
+<section class="card form-card">
   <form method="post" action="{{ '/kunden/' ~ customer.id if customer else '/kunden' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {{ field("company", "Firma (optional)") }}
@@ -14,8 +16,10 @@
     {{ field("country", "Land") }}
     {{ field("email", "E-Mail", "email") }}
     {{ field("phone", "Telefon", "tel") }}
-    <button type="submit" class="primary">Speichern</button>
-    <a href="/kunden">Abbrechen</a>
+    <div class="form-actions">
+      <button type="submit" class="primary">Speichern</button>
+      <a class="button" href="/kunden">Abbrechen</a>
+    </div>
   </form>
 </section>
 {% endblock %}

@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Rechnung stornieren – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Rechnung {{ invoice.number }} stornieren</h1>
+{{ m.page_header("Rechnung " ~ invoice.number ~ " stornieren") }}
 <section class="card narrow">
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <dl class="calc">
@@ -14,11 +15,13 @@
   {% if invoice.kind == "invoice" and invoice.status in ("open", "paid") %}
   <form method="post" action="/rechnungen/{{ invoice.id }}/stornieren">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="primary danger">Jetzt stornieren</button>
-    <a href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
+    <div class="form-actions">
+      <button type="submit" class="primary danger">Jetzt stornieren</button>
+      <a class="button" href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
+    </div>
   </form>
   {% else %}
-  <p><a href="/rechnungen/{{ invoice.id }}">Zurück zur Rechnung</a></p>
+  <p><a class="button" href="/rechnungen/{{ invoice.id }}">Zurück zur Rechnung</a></p>
   {% endif %}
 </section>
 {% endblock %}

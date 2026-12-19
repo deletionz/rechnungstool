@@ -1,8 +1,9 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% set title = ("Stornorechnung " if invoice.kind == "cancellation" else "Rechnung ") ~ invoice.number %}
 {% block title %}{{ title }} – Rechnungstool{% endblock %}
 {% block content %}
-<h1>{{ title }} <span class="badge {{ badge[0] }}">{{ badge[1] }}</span></h1>
+<div class="page-header"><h1>{{ title }} {{ m.pill(badge[0], badge[1]) }}</h1></div>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if cancels %}
 <p class="notice">Storniert Rechnung <a href="/rechnungen/{{ cancels.id }}">{{ cancels.number }}</a>
@@ -35,16 +36,17 @@
 <section class="card">
   <h2>Aktionen</h2>
   {% if invoice.pdf_filename %}
-  <p class="actions">
+  <div class="actions">
     <a class="button" href="/rechnungen/{{ invoice.id }}/pdf" target="_blank" rel="noopener">PDF ansehen</a>
     <a class="button" href="/rechnungen/{{ invoice.id }}/pdf?download=1">PDF herunterladen</a>
-  </p>
+  </div>
   {% endif %}
   {% if invoice.kind == "invoice" and invoice.status == "open" %}
   <form method="post" action="/rechnungen/{{ invoice.id }}/bezahlt" class="inline-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="paid_date">Bezahlt am</label>
-    <input type="date" id="paid_date" name="paid_date" value="{{ paid_value }}" required>
+    <label class="field"><span class="field-label">Bezahlt am</span>
+      <input type="date" id="paid_date" name="paid_date" value="{{ paid_value }}" required>
+    </label>
     <button type="submit" class="primary">Als bezahlt markieren</button>
   </form>
   {% elif invoice.kind == "invoice" and invoice.status == "paid" %}
@@ -65,12 +67,14 @@
 </section>
 <section class="card">
   <h2>Positionen</h2>
-  <ul class="list">
-    {% for line in invoice.lines %}
-    <li>{{ line.quantity }} {{ line.unit }} {{ line.description }}
-      {% if line.line_total is not none %}<span class="hint">je {{ format_eur(line.unit_price) }}</span> <strong>{{ format_eur(line.line_total) }}</strong>{% endif %}</li>
-    {% endfor %}
-  </ul>
+  {% call(line, key) m.data_table(
+       [("qty", "Menge", "num"), ("desc", "Beschreibung"), ("unit_price", "Einzelpreis", "num"), ("total", "Gesamt", "num")],
+       invoice.lines, empty="Keine Positionen.") %}
+    {%- if key == "qty" %}{{ line.quantity }} {{ line.unit }}
+    {%- elif key == "desc" %}{{ line.description }}
+    {%- elif key == "unit_price" %}{% if line.line_total is not none %}{{ format_eur(line.unit_price) }}{% else %}–{% endif %}
+    {%- else %}{% if line.line_total is not none %}<strong>{{ format_eur(line.line_total) }}</strong>{% else %}–{% endif %}{% endif -%}
+  {% endcall %}
   <dl class="calc">
     {% if invoice.shipping_amount %}<dt>Versand{% if invoice.shipping_name %} ({{ invoice.shipping_name }}){% endif %}</dt><dd>{{ format_eur(invoice.shipping_amount) }}</dd>{% endif %}
     {% if invoice.total is not none %}<dt>Summe</dt><dd><strong>{{ format_eur(invoice.total) }}</strong></dd>{% endif %}

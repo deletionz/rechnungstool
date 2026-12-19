@@ -6,7 +6,7 @@
            required=required, inputmode=inputmode, autocomplete=autocomplete) }}
 {% endmacro %}
 {% block content %}
-<h1>Ersteinrichtung</h1>
+{{ m.page_header("Ersteinrichtung") }}
 <section class="card">
   <p>Willkommen! Lege dein Benutzerkonto und deine Firmendaten an. Alles lässt sich später in den Einstellungen ändern.</p>
   <form method="post" action="/setup">
@@ -48,7 +48,7 @@
       {{ field("consumables", "Verbrauchsmaterial je Druck (€)", inputmode="decimal", required=true) }}
     </fieldset>
 
-    <button type="submit" class="primary">Einrichtung abschließen</button>
+    <button type="submit" class="primary wide">Einrichtung abschließen</button>
   </form>
 </section>
 {% endblock %}

@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from markupsafe import Markup
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -23,6 +24,7 @@ from app.clock import local_now
 from app.db import get_db
 from app.filaments import commit_fallbacks, pricing_note
 from app.invoices import (
+    badge,
     AlreadyFinalized,
     DraftError,
     CompanyDataError,
@@ -55,7 +57,8 @@ from app.numbers import (
     percent,
     plain,
 )
-from app.templating import render
+from app.search import clean_query, matches
+from app.templating import render, render_results
 from app.validation import customer_problems
 
 router = APIRouter()
@@ -65,7 +68,6 @@ log = logging.getLogger(__name__)
 Id = Annotated[int, PathParam(ge=1, le=2_147_483_647)]
 MSG_DB_BUSY = ("Die Datenbank ist gerade beschäftigt – bitte Seite neu laden und prüfen, "
                "ob die Rechnung bereits finalisiert wurde.")  # fmt: skip
-STATUS_LABELS = {"open": "offen", "paid": "bezahlt", "cancelled": "storniert", "closed": "abgeschlossen"}
 MAX_PAYMENT_DAYS = 3650
 MSG_AMOUNT = "Bitte einen Betrag (0 oder mehr) angeben."
 MSG_PERCENT = "Bitte Prozent (0 oder mehr) angeben."
@@ -180,15 +182,6 @@ def _is_busy(exc: OperationalError) -> bool:
     return "database is locked" in str(exc)
 
 
-def badge(invoice: Invoice, today: date) -> tuple[str, str]:
-    """(css class, label) of the status badge."""
-    if invoice.status == "open" and is_overdue(invoice, today):
-        return "overdue", "überfällig"
-    if invoice.kind == "cancellation":
-        return "storno", "Storno"
-    return invoice.status, STATUS_LABELS.get(invoice.status, invoice.status)
-
-
 # Filter value -> test on (invoice, overdue)
 STATUS_FILTERS = {
     "entwurf": lambda inv, overdue: inv.status == "draft",
@@ -210,6 +203,13 @@ class ListRow:
     badge: tuple[str, str]
     overdue: bool
 
+    @property
+    def attrs(self) -> Markup:
+        """Marker attributes of the table row (drafts have no number yet)."""
+        if self.invoice.status == "draft":
+            return Markup('data-draft="1"')
+        return Markup('data-number="{}"').format(self.invoice.number)
+
 
 def _list_row(
     db: Session, invoice: Invoice, today: date, customers: dict[int, str],
@@ -230,7 +230,7 @@ def _list_row(
 
 @router.get("/rechnungen")
 def invoice_list(
-    request: Request, status: str = "", jahr: str = "",
+    request: Request, status: str = "", jahr: str = "", q: str = "",
     user: User = Depends(require_user), db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:  # fmt: skip
@@ -245,15 +245,17 @@ def invoice_list(
     status = status if status in STATUS_FILTERS else ""
     year = parse_int(jahr, maximum=9999)
     year = year if year is not None and 2000 <= year <= 2100 else None
+    q = clean_query(q)
     shown = [
         r for r in rows
         if (year is None or r.day.year == year)
         and (not status or STATUS_FILTERS[status](r.invoice, r.overdue))
+        and matches(q, r.invoice.number, r.customer, r.badge[1], r.day.strftime("%d.%m.%Y"))
     ]  # fmt: skip
     total = sum((r.amount for r in shown if r.invoice.status != "draft"), Decimal("0"))
-    return render(
-        request, "pages/invoices.html", user=user, rows=shown, years=years, status=status,
-        year=year, total=total, status_labels=STATUS_FILTER_LABELS, format_eur=format_eur,
+    return render_results(
+        request, "pages/invoices.html", "partials/invoices_results.html", user=user, rows=shown,
+        years=years, status=status, q=q, year=year, total=total, status_labels=STATUS_FILTER_LABELS, format_eur=format_eur,
         has_final=any(r.invoice.status != "draft" for r in shown), any_invoices=bool(rows),
     )  # fmt: skip
 

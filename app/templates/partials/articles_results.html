@@ -1,0 +1,10 @@
+{% import "macros.html" as m %}
+{% call(a, key) m.data_table(
+     [("name", "Artikel"), ("kind", "Art"), ("price", "Preis", "num"), ("note", "Hinweis"), ("actions", "Aktionen")],
+     articles, empty=("Keine Artikel gefunden." if q else "Noch kein Artikel angelegt.")) %}
+  {%- if key == "name" %}<a href="/artikel/{{ a.id }}/bearbeiten">{{ a.name }}</a>
+  {%- elif key == "kind" %}{{ "Druckprodukt" if a.kind == "print" else "Festpreis" }}
+  {%- elif key == "price" %}{{ prices[a.id] }} je {{ a.unit }}
+  {%- elif key == "note" %}{% if a.needs_filament_reassign %}{{ m.pill("knapp", "Filament neu zuordnen") }}{% else %}–{% endif %}
+  {%- else %}{% call m.row_actions() %}<a href="/artikel/{{ a.id }}/bearbeiten">Bearbeiten</a><a href="/artikel/{{ a.id }}/loeschen">Löschen</a>{% endcall %}{% endif -%}
+{% endcall %}

@@ -5,9 +5,9 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="text" name="name" value="{{ item.name }}" aria-label="Name" required>
   <input type="text" name="{{ price_name }}" value="{{ (item[price_attr]|string).replace('.', ',') }}" inputmode="decimal" aria-label="Preis (€)" required>
-  <label class="inline"><input type="checkbox" name="is_default" {% if item.is_default %}checked{% endif %}> Standard</label>
+  <label class="check"><input type="checkbox" name="is_default" {% if item.is_default %}checked{% endif %}> Standard</label>
   <button type="submit">Speichern</button>
-  <button type="submit" formaction="{{ base }}/{{ item.id }}/loeschen">Löschen</button>
+  <button type="submit" class="danger" formaction="{{ base }}/{{ item.id }}/loeschen">Löschen</button>
 </form>
 {% endfor %}
 {% endmacro %}
@@ -21,7 +21,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="text" name="name" value="{{ values.get('ship_name', '') }}" placeholder="Name, z. B. Päckchen" aria-label="Name" required>
     <input type="text" name="price" value="{{ values.get('ship_price', '') }}" placeholder="Preis in €" inputmode="decimal" aria-label="Preis (€)" required>
-    <label class="inline"><input type="checkbox" name="is_default"> Standard</label>
+    <label class="check"><input type="checkbox" name="is_default"> Standard</label>
     <button type="submit" class="primary">Hinzufügen</button>
   </form>
 </section>

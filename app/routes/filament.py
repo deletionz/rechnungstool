@@ -19,7 +19,8 @@ from app.filaments import refresh_sorts
 from app.models import Article, FilamentSort, User
 from app.numbers import format_decimal, parse_amount, parse_int, plain
 from app.settings_service import get_settings
-from app.templating import render
+from app.search import clean_query, matches
+from app.templating import render, render_results
 from app.validation import check_text
 
 router = APIRouter()
@@ -101,19 +102,23 @@ def _blocked_reason(db: Session, row: FilamentSort) -> str | None:
 @router.get("/filament")
 def filament_list(
     request: Request,
+    q: str = "",
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     note = refresh_sorts(db, client) if client is not None else None
     settings = get_settings(db)
-    rows = list(db.scalars(select(FilamentSort)))
-    rows.sort(key=lambda r: (r.brand.casefold(), r.material.casefold(), r.color.casefold(), r.source))
-    bambuddy_keys = {r.key for r in rows if r.source == "bambuddy"}
+    q = clean_query(q)
+    all_rows = list(db.scalars(select(FilamentSort)))
+    all_rows.sort(key=lambda r: (r.brand.casefold(), r.material.casefold(), r.color.casefold(), r.source))
+    bambuddy_keys = {r.key for r in all_rows if r.source == "bambuddy"}
+    rows = [r for r in all_rows if matches(q, r.brand, r.material, r.subtype, r.color)]
     low_ids = {r.id for r in low_sorts(db, settings.filament_low_grams)}
-    return render(
-        request, "pages/filament.html", user=user, rows=rows, note=note or settings.filament_sync_note,
-        bambuddy_keys=bambuddy_keys, low_ids=low_ids, has_client=client is not None,
+    return render_results(
+        request, "pages/filament.html", "partials/filament_results.html", user=user, rows=rows,
+        q=q, any_sorts=bool(all_rows), has_client=client is not None, note=note or settings.filament_sync_note,
+        bambuddy_keys=bambuddy_keys, low_ids=low_ids,
         synced_at=_stamp(settings.filament_synced_at), low_grams=settings.filament_low_grams,
         dot=_dot, price=_price,
     )  # fmt: skip

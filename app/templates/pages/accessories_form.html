@@ -1,9 +1,11 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% from "partials/settings_fields.html" import field with context %}
-{% block title %}{{ "Zubehör bearbeiten" if accessory else "Neues Zubehör" }} – Rechnungstool{% endblock %}
+{% set heading = "Zubehör bearbeiten" if accessory else "Neues Zubehör" %}
+{% block title %}{{ heading }} – Rechnungstool{% endblock %}
 {% block content %}
-<h1>{{ "Zubehör bearbeiten" if accessory else "Neues Zubehör" }}</h1>
-<section class="card">
+{{ m.page_header(heading) }}
+<section class="card form-card">
   <form method="post" action="{{ '/zubehoer/' ~ accessory.id if accessory else '/zubehoer' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {{ field("name", "Name", required=true) }}
@@ -12,8 +14,10 @@
     {% if not accessory %}
     {{ field("stock", "Anfangsbestand", inputmode="numeric") }}
     {% endif %}
-    <button type="submit" class="primary">Speichern</button>
-    <a href="{{ '/zubehoer/' ~ accessory.id if accessory else '/zubehoer' }}">Abbrechen</a>
+    <div class="form-actions">
+      <button type="submit" class="primary">Speichern</button>
+      <a class="button" href="{{ '/zubehoer/' ~ accessory.id if accessory else '/zubehoer' }}">Abbrechen</a>
+    </div>
   </form>
 </section>
 {% endblock %}

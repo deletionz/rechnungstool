@@ -7,18 +7,20 @@
      <code>can_read_status</code>, mehr nicht.</p>
   {{ saved_note("bambuddy") }}
   {% if bambuddy_test %}
-  <p class="{{ 'hint' if bambuddy_test[0] else 'error' }}" role="{{ 'status' if bambuddy_test[0] else 'alert' }}">{{ bambuddy_test[1] }}</p>
+  <p class="{{ 'notice' if bambuddy_test[0] else 'error' }}" role="{{ 'status' if bambuddy_test[0] else 'alert' }}">{{ bambuddy_test[1] }}</p>
   {% endif %}
   <form method="post" action="/einstellungen/bambuddy">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {{ field("bambuddy_url", "Adresse von Bambuddy, z. B. http://192.168.1.50:8000", inputmode="url") }}
-    <label>API-Key{% if bambuddy_key_masked %} (gespeichert: {{ bambuddy_key_masked }}){% endif %}
-      <input type="password" name="bambuddy_api_key" autocomplete="new-password" value=""
+    <label class="field"><span class="field-label">API-Key{% if bambuddy_key_masked %} (gespeichert: {{ bambuddy_key_masked }}){% endif %}</span>
+      <input type="password" name="bambuddy_api_key" autocomplete="new-password" value=""{% if errors.get("bambuddy_api_key") %} aria-invalid="true" aria-describedby="f-bambuddy_api_key-error"{% endif %}
              placeholder="{{ 'leer lassen, um den Key zu behalten' if bambuddy_key_masked else 'API-Key einfügen' }}">
-      {% if errors.get("bambuddy_api_key") %}<span class="error" role="alert">{{ errors["bambuddy_api_key"] }}</span>{% endif %}
+      {% if errors.get("bambuddy_api_key") %}<span class="error" id="f-bambuddy_api_key-error" role="alert">{{ errors["bambuddy_api_key"] }}</span>{% endif %}
     </label>
-    <button type="submit" class="primary">Bambuddy speichern</button>
-    <button type="submit" formaction="/einstellungen/bambuddy/test">Verbindung testen</button>
+    <div class="form-actions">
+      <button type="submit" class="primary">Bambuddy speichern</button>
+      <button type="submit" formaction="/einstellungen/bambuddy/test">Verbindung testen</button>
+    </div>
   </form>
   {% if bambuddy_key_masked %}
   <form method="post" action="/einstellungen/bambuddy/key-entfernen">

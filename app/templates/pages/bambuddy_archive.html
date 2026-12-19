@@ -1,13 +1,14 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Aus Bambuddy – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Aus Bambuddy</h1>
+{{ m.page_header("Aus Bambuddy") }}
 <p class="hint">Druckarchiv von Bambuddy. Ein Archiv wird zu einem Produkt mit Gewicht und Druckzeit;
    beim nächsten Mal wird es wiedererkannt.</p>
 <ul class="list tiles">
   {% include "partials/bambuddy_archives.html" %}
 </ul>
 <p>
-  {% if invoice %}<a href="/rechnungen/{{ invoice.id }}">Zurück zum Entwurf</a>{% else %}<a href="/artikel">Zurück zu den Artikeln</a>{% endif %}
+  {% if invoice %}<a class="button" href="/rechnungen/{{ invoice.id }}">Zurück zum Entwurf</a>{% else %}<a class="button" href="/artikel">Zurück zu den Artikeln</a>{% endif %}
 </p>
 {% endblock %}

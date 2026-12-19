@@ -19,13 +19,13 @@
 
   <h3>Logo</h3>
   {{ saved_note("logo") }}
-  {% if has_logo %}<p><img src="/settings/logo?v={{ logo_version }}" alt="Aktuelles Logo" style="max-height:5rem;max-width:100%"></p>{% endif %}
+  {% if has_logo %}<p><img class="logo-preview" src="/settings/logo?v={{ logo_version }}" alt="Aktuelles Logo"></p>{% endif %}
   <form method="post" action="/einstellungen/logo" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Logo hochladen (PNG, JPEG oder SVG, höchstens 2 MB)
+    <label class="field"><span class="field-label">Logo hochladen (PNG, JPEG oder SVG, höchstens 2 MB)</span>
       <input type="file" name="logo" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" required>
     </label>
     {% if errors.get("_logo") %}<p class="error" role="alert">{{ errors["_logo"] }}</p>{% endif %}
-    <button type="submit">Logo speichern</button>
+    <button type="submit" class="secondary">Logo speichern</button>
   </form>
 </section>

@@ -1,53 +1,22 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Filament – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Filament</h1>
-<section class="card">
-  <div>
-    <a href="/filament/neu" class="button primary">Neue lokale Sorte</a>
-    {% if has_client %}
-    <form method="post" action="/filament/abgleichen" style="display:inline">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit">Mit Bambuddy abgleichen</button>
-    </form>
-    {% endif %}
-  </div>
-  <p class="hint">Stand: {{ synced_at }}</p>
-  {% if note %}<p class="error" role="status">Bambuddy: {{ note }} Es gilt der zuletzt geladene Stand.</p>{% endif %}
-</section>
-<section class="card">
-  {% if rows %}
-  <table class="table">
-    <thead>
-      <tr><th>Hersteller</th><th>Material</th><th>Farbe</th><th>Spulen</th><th>Rest (g)</th><th>€/kg</th><th>Hinweise</th><th></th></tr>
-    </thead>
-    <tbody>
-      {% for r in rows %}
-      <tr>
-        <td>{{ r.brand or "–" }}</td>
-        <td>{{ r.material }}{% if r.subtype %} {{ r.subtype }}{% endif %}</td>
-        <td>{% set d = dot(r.rgba) %}{% if d %}<span class="color-dot" style="display:inline-block;width:.9em;height:.9em;border-radius:50%;border:1px solid #888;background:{{ d }}" aria-hidden="true"></span> {% endif %}{{ r.color or "–" }}</td>
-        <td>{{ r.spool_count if r.source == "bambuddy" else "–" }}</td>
-        <td>{{ "–" if r.remaining_g is none else r.remaining_g }}</td>
-        <td>{{ price(r.price_per_kg) }}</td>
-        <td>
-          {% if r.source == "local" %}<span class="badge">lokal</span>{% endif %}
-          {% if r.source == "local" and r.key in bambuddy_keys %}<span class="badge">überschrieben</span>{% endif %}
-          {% if r.stale %}<span class="badge cancelled">nicht mehr in Bambuddy</span>{% endif %}
-          {% if r.price_mismatch %}<span class="badge overdue">Preise weichen ab</span>{% endif %}
-          {% if r.id in low_ids %}<span class="badge overdue">knapp</span>{% endif %}
-        </td>
-        <td>
-          {% if r.source == "local" %}<a href="/filament/{{ r.id }}">Bearbeiten</a>{% endif %}
-          {% if r.source == "local" or r.stale %}<a href="/filament/{{ r.id }}/loeschen">Löschen</a>{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="hint">Noch keine Filament-Sorte. Legen Sie eine lokale Sorte an{% if has_client %} oder gleichen Sie mit Bambuddy ab{% endif %}.</p>
+{% call m.page_header("Filament") %}
+  {% if has_client %}
+  <form method="post" action="/filament/abgleichen">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Mit Bambuddy abgleichen</button>
+  </form>
   {% endif %}
-  <p class="hint">„knapp“ heißt: weniger als {{ low_grams }} g Rest (einstellbar unter Einstellungen, Kalkulation).</p>
+  <a class="button primary" href="/filament/neu">{{ m.icon("plus") }}<span>Neue lokale Sorte</span></a>
+{% endcall %}
+<p class="hint">Stand: {{ synced_at }}</p>
+{% if note %}<p class="notice error" role="status">Bambuddy: {{ note }} Es gilt der zuletzt geladene Stand.</p>{% endif %}
+<section class="card">
+  {{ m.search_form("/filament", q, label="Suche (Hersteller, Material oder Farbe)") }}
+</section>
+<section class="card" id="results" aria-live="polite">
+  {% include "partials/filament_results.html" %}
 </section>
 {% endblock %}

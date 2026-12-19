@@ -12,7 +12,8 @@ from app.db import get_db
 from app.models import Accessory, ArticleAccessory, StockMovement, User
 from app.numbers import format_eur, parse_decimal
 from app.stock import book
-from app.templating import render
+from app.search import clean_query, matches
+from app.templating import render, render_results
 
 router = APIRouter()
 
@@ -89,12 +90,18 @@ def _clean(raw: dict) -> dict[str, str]:
 
 @router.get("/zubehoer")
 def accessory_list(
-    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)
-) -> Response:
-    accessories = db.scalars(select(Accessory).order_by(func.lower(Accessory.name))).all()
-    return render(
-        request, "pages/accessories.html", user=user, accessories=accessories, format_eur=format_eur
-    )
+    request: Request, q: str = "", user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    q = clean_query(q)
+    accessories = [
+        a for a in db.scalars(select(Accessory).order_by(func.lower(Accessory.name)))
+        if matches(q, a.name)
+    ]  # fmt: skip
+    return render_results(
+        request, "pages/accessories.html", "partials/accessories_results.html", user=user,
+        accessories=accessories, q=q, format_eur=format_eur,
+    )  # fmt: skip
 
 
 @router.get("/zubehoer/neu")

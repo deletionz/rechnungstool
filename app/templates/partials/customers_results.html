@@ -1,0 +1,9 @@
+{% import "macros.html" as m %}
+{% call(c, key) m.data_table(
+     [("name", "Kunde"), ("person", "Ansprechpartner"), ("city", "Ort"), ("actions", "Aktionen")],
+     customers, empty=("Keine Kunden gefunden." if q else "Noch keine Kunden angelegt.")) %}
+  {%- if key == "name" %}<a href="/kunden/{{ c.id }}">{{ c.company or c.name }}</a>{% if c.id in flagged %} <span role="status">{{ m.pill("knapp", "Angaben prüfen") }}</span>{% endif %}
+  {%- elif key == "person" %}{{ c.name if c.company else "–" }}
+  {%- elif key == "city" %}{{ c.zip_code }} {{ c.city }}
+  {%- else %}{% call m.row_actions() %}<a href="/kunden/{{ c.id }}/loeschen">Löschen</a>{% endcall %}{% endif -%}
+{% endcall %}

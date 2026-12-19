@@ -33,7 +33,8 @@ from app.numbers import (
     plain,
 )
 from app.pricing import profit_eur
-from app.templating import render
+from app.search import clean_query, matches
+from app.templating import render, render_results
 
 router = APIRouter()
 
@@ -296,11 +297,16 @@ def _save_bom(db: Session, article: Article, parsed: dict) -> None:
 @router.get("/artikel")
 def article_list(
     request: Request,
+    q: str = "",
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
-    articles = db.scalars(select(Article).order_by(func.lower(Article.name))).all()
+    q = clean_query(q)
+    articles = [
+        a for a in db.scalars(select(Article).order_by(func.lower(Article.name)))
+        if matches(q, a.name, "Druckprodukt" if a.kind == "print" else "Festpreis", a.unit)
+    ]  # fmt: skip
     prices: dict[int, str] = {}
     for a in articles:
         if a.kind == "fixed":
@@ -311,9 +317,9 @@ def article_list(
         except ValueError:
             prices[a.id] = "–"
     commit_fallbacks(db)
-    return render(
-        request, "pages/articles.html", user=user, articles=articles, prices=prices,
-        bambuddy_note=pricing_note(db, client),
+    return render_results(
+        request, "pages/articles.html", "partials/articles_results.html", user=user,
+        articles=articles, prices=prices, q=q, bambuddy_note=pricing_note(db, client),
     )  # fmt: skip
 
 

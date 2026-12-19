@@ -1,57 +1,36 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Rechnungen – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Rechnungen</h1>
-<section class="card">
+{% call m.page_header("Rechnungen") %}
   <form method="post" action="/rechnungen/neu">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="primary">Neue Rechnung</button>
+    <button type="submit" class="primary">{{ m.icon("plus") }}<span>Neue Rechnung</span></button>
   </form>
-</section>
-{% if any_invoices %}
+{% endcall %}
 <section class="card">
-  <form method="get" action="/rechnungen" class="filters">
-    <label>Status
-      <select name="status">
-        <option value="">alle</option>
-        {% for value, label in status_labels.items() %}
-        <option value="{{ value }}"{% if value == status %} selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>Jahr
-      <select name="jahr">
-        <option value="">alle</option>
-        {% for y in years %}
-        <option value="{{ y }}"{% if y == year %} selected{% endif %}>{{ y }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <button type="submit" class="primary">Filtern</button>
-  </form>
+  {% call m.search_form("/rechnungen", q, label="Suche (Nummer, Kunde oder Datum)") %}
+  <label class="field">
+    <span class="field-label">Status</span>
+    <select name="status">
+      <option value="">alle</option>
+      {% for value, label in status_labels.items() %}
+      <option value="{{ value }}"{% if value == status %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="field">
+    <span class="field-label">Jahr</span>
+    <select name="jahr">
+      <option value="">alle</option>
+      {% for y in years %}
+      <option value="{{ y }}"{% if y == year %} selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endcall %}
 </section>
-{% endif %}
-<section class="card">
-  {% if rows %}
-  <ul class="list invoice-list">
-    {% for row in rows %}
-    {% set inv = row.invoice %}
-    <li{% if inv.status == "draft" %} data-draft="1"{% else %} data-number="{{ inv.number }}"{% endif %}>
-      <a href="/rechnungen/{{ inv.id }}"><strong>{{ "Entwurf" if inv.status == "draft" else inv.number }}</strong></a>
-      <span>{{ row.day.strftime("%d.%m.%Y") }}</span>
-      <span class="hint">{{ row.customer or "ohne Kunde" }}</span>
-      <span class="amount">{{ format_eur(row.amount) }}</span>
-      <span class="badge {{ row.badge[0] }}">{{ row.badge[1] }}</span>
-    </li>
-    {% endfor %}
-  </ul>
-  {% if has_final %}
-  <p class="sum">Summe ({{ rows|rejectattr("invoice.status", "equalto", "draft")|list|length }} Rechnungen, ohne Entwürfe): <strong>{{ format_eur(total) }}</strong></p>
-  {% endif %}
-  {% elif any_invoices %}
-  <p class="hint">Keine Rechnungen für diesen Filter.</p>
-  {% else %}
-  <p class="hint">Noch keine Rechnung angelegt.</p>
-  {% endif %}
+<section class="card" id="results" aria-live="polite">
+  {% include "partials/invoices_results.html" %}
 </section>
 {% endblock %}

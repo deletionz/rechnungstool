@@ -520,6 +520,21 @@ def is_overdue(invoice: Invoice, today: date) -> bool:
     return invoice.status == "open" and due is not None and today > due
 
 
+STATUS_LABELS = {
+    "draft": "Entwurf", "open": "offen", "paid": "bezahlt", "cancelled": "storniert",
+    "closed": "abgeschlossen",
+}  # fmt: skip
+
+
+def badge(invoice: Invoice, today: date) -> tuple[str, str]:
+    """(status key for `pill`, German label) of an invoice."""
+    if invoice.status == "open" and is_overdue(invoice, today):
+        return "overdue", "überfällig"
+    if invoice.kind == "cancellation":
+        return "storno", "Storno"
+    return invoice.status, STATUS_LABELS.get(invoice.status, invoice.status)
+
+
 def _locked_invoice(db: Session, invoice_id: int) -> Invoice:
     """Take the write lock and read the invoice fresh under it."""
     db.flush()

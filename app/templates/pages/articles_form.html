@@ -1,24 +1,26 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% from "partials/settings_fields.html" import field with context %}
-{% block title %}{{ "Artikel bearbeiten" if article else "Neuer Artikel" }} – Rechnungstool{% endblock %}
+{% set heading = "Artikel bearbeiten" if article else "Neuer Artikel" %}
+{% block title %}{{ heading }} – Rechnungstool{% endblock %}
 {% block content %}
-<h1>{{ "Artikel bearbeiten" if article else "Neuer Artikel" }}</h1>
-<section class="card">
+{{ m.page_header(heading) }}
+<section class="card form-card">
   <form method="post" action="{{ '/artikel/' ~ article.id if article else '/artikel' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if article %}<input type="hidden" name="article_id" value="{{ article.id }}">{% endif %}
-    <label>Art
+    <label class="field"><span class="field-label">Art</span>
       <select name="kind" id="kind">
         <option value="print" {% if values.kind == "print" %}selected{% endif %}>Druckprodukt</option>
         <option value="fixed" {% if values.kind == "fixed" %}selected{% endif %}>Festpreis</option>
       </select>
     </label>
     {{ field("name", "Name", required=true) }}
-    <label>Einheit
-      <select name="unit">
+    <label class="field"><span class="field-label">Einheit</span>
+      <select name="unit"{% if errors.get("unit") %} aria-invalid="true" aria-describedby="f-unit-error"{% endif %}>
         {% for u in units %}<option value="{{ u }}" {% if values.unit == u %}selected{% endif %}>{{ u }}</option>{% endfor %}
       </select>
-      {% if errors.get("unit") %}<span class="error" role="alert">{{ errors["unit"] }}</span>{% endif %}
+      {% if errors.get("unit") %}<span class="error" id="f-unit-error" role="alert">{{ errors["unit"] }}</span>{% endif %}
     </label>
 
     <div id="fixed-part" {% if values.kind != "fixed" %}hidden{% endif %}>
@@ -40,7 +42,7 @@
         <div id="bom-rows">
           {% for acc_id, qty in bom_rows %}{% include "partials/bom_row.html" %}{% endfor %}
         </div>
-        <button type="button" hx-get="/artikel/stueckliste/zeile" hx-target="#bom-rows"
+        <button type="button" class="secondary" hx-get="/artikel/stueckliste/zeile" hx-target="#bom-rows"
                 hx-swap="beforeend" hx-include="unset" hx-trigger="click">Zubehör hinzufügen</button>
       </fieldset>
 
@@ -51,16 +53,18 @@
         {{ field("discount", "Rabatt", inputmode="decimal", suffix="%") }}
         {{ field("consumables", "Verbrauchsmaterial je Druck", inputmode="decimal", suffix="€") }}
         {{ field("manual_price", "Fester Stückpreis (statt Kalkulation)", inputmode="decimal", suffix="€") }}
-        <label><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
+        <label class="check"><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
       </details>
 
       <h2>Kalkulation</h2>
       {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}
     </div>
 
-    <button type="submit" class="primary">Speichern</button>
-    <a href="/artikel">Abbrechen</a>
-    {% if article %}<a href="/artikel/{{ article.id }}/loeschen">Löschen</a>{% endif %}
+    <div class="form-actions">
+      <button type="submit" class="primary">Speichern</button>
+      <a class="button" href="/artikel">Abbrechen</a>
+      {% if article %}<a class="button danger" href="/artikel/{{ article.id }}/loeschen">Löschen</a>{% endif %}
+    </div>
   </form>
 </section>
 <script>

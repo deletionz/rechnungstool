@@ -1,0 +1,29 @@
+{% import "macros.html" as m %}
+{% if rows %}
+{% call(r, key) m.data_table(
+     [("brand", "Hersteller"), ("material", "Material"), ("color", "Farbe"), ("spools", "Spulen", "num"),
+      ("rest", "Rest (g)", "num"), ("price", "€/kg", "num"), ("flags", "Hinweise"), ("actions", "Aktionen")],
+     rows) %}
+  {%- if key == "brand" %}{{ r.brand or "–" }}
+  {%- elif key == "material" %}{{ r.material }}{% if r.subtype %} {{ r.subtype }}{% endif %}
+  {%- elif key == "color" %}{% set d = dot(r.rgba) %}{% if d %}<span class="color-dot" style="background:{{ d }}" aria-hidden="true"></span>{% endif %}{{ r.color or "–" }}
+  {%- elif key == "spools" %}{{ r.spool_count if r.source == "bambuddy" else "–" }}
+  {%- elif key == "rest" %}{{ "–" if r.remaining_g is none else r.remaining_g }}
+  {%- elif key == "price" %}{{ price(r.price_per_kg) }}
+  {%- elif key == "flags" %}
+    {%- if r.source == "local" %}{{ m.pill("lokal") }} {% endif %}
+    {%- if r.source == "local" and r.key in bambuddy_keys %}{{ m.pill("überschrieben", "überschrieben") }} {% endif %}
+    {%- if r.stale %}{{ m.pill("storniert", "nicht mehr in Bambuddy") }} {% endif %}
+    {%- if r.price_mismatch %}{{ m.pill("überfällig", "Preise weichen ab") }} {% endif %}
+    {%- if r.id in low_ids %}{{ m.pill("knapp") }}{% endif %}
+  {%- else %}{% call m.row_actions() %}
+    {%- if r.source == "local" %}<a href="/filament/{{ r.id }}">Bearbeiten</a>{% endif %}
+    {%- if r.source == "local" or r.stale %}<a href="/filament/{{ r.id }}/loeschen">Löschen</a>{% endif %}
+  {%- endcall %}{% endif -%}
+{% endcall %}
+{% elif any_sorts %}
+<p class="hint empty">Keine Filament-Sorte gefunden.</p>
+{% else %}
+<p class="hint empty">Noch keine Filament-Sorte. Legen Sie eine lokale Sorte an{% if has_client %} oder gleichen Sie mit Bambuddy ab{% endif %}.</p>
+{% endif %}
+<p class="hint">„knapp“ heißt: weniger als {{ low_grams }} g Rest (einstellbar unter Einstellungen, Kalkulation).</p>

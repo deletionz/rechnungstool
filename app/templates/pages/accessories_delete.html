@@ -1,19 +1,20 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Zubehör löschen – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Zubehör löschen</h1>
+{{ m.page_header("Zubehör löschen") }}
 <section class="card narrow">
   {% if in_use %}
   <p class="error" role="alert"><strong>{{ accessory.name }}</strong> ist in der Stückliste eines Artikels enthalten und kann nicht gelöscht werden.</p>
   <p class="hint">Entfernen Sie es zuerst aus den Stücklisten der Artikel.</p>
-  <a href="/zubehoer/{{ accessory.id }}">Zurück</a>
+  <a class="button" href="/zubehoer/{{ accessory.id }}">Zurück</a>
   {% else %}
   <p>Wirklich löschen: <strong>{{ accessory.name }}</strong> (Bestand {{ accessory.stock }})?</p>
   <p class="hint">Die Buchungen dieses Zubehörs werden mit gelöscht. Bereits erstellte Rechnungen bleiben unverändert.</p>
-  <form method="post" action="/zubehoer/{{ accessory.id }}/loeschen">
+  <form method="post" action="/zubehoer/{{ accessory.id }}/loeschen" class="form-actions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="primary">Endgültig löschen</button>
-    <a href="/zubehoer/{{ accessory.id }}">Abbrechen</a>
+    <button type="submit" class="primary danger">Endgültig löschen</button>
+    <a class="button" href="/zubehoer/{{ accessory.id }}">Abbrechen</a>
   </form>
   {% endif %}
 </section>

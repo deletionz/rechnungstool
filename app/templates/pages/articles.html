@@ -1,23 +1,13 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Artikel – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Artikel</h1>
-{% if bambuddy_note %}<p class="hint" role="status">{{ bambuddy_note }}</p>{% endif %}
+{{ m.page_header("Artikel", ("/artikel/neu", "Neuer Artikel", "plus")) }}
+{% if bambuddy_note %}<p class="notice" role="status">{{ bambuddy_note }}</p>{% endif %}
 <section class="card">
-  <a href="/artikel/neu" class="button primary">Neuer Artikel</a>
+  {{ m.search_form("/artikel", q, label="Suche (Name oder Art)") }}
 </section>
-<section class="card">
-  {% if articles %}
-  <ul class="list">
-    {% for a in articles %}
-    <li>
-      <a href="/artikel/{{ a.id }}/bearbeiten"><strong>{{ a.name }}</strong></a>
-      <span class="hint">{{ "Druckprodukt" if a.kind == "print" else "Festpreis" }} · {{ prices[a.id] }} je {{ a.unit }}{% if a.needs_filament_reassign %} · Filament neu zuordnen{% endif %}</span>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="hint">Noch kein Artikel angelegt.</p>
-  {% endif %}
+<section class="card" id="results" aria-live="polite">
+  {% include "partials/articles_results.html" %}
 </section>
 {% endblock %}

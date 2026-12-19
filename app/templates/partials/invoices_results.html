@@ -1,0 +1,20 @@
+{% import "macros.html" as m %}
+{% if rows %}
+{% call(row, key) m.data_table(
+     [("number", "Nr."), ("date", "Datum"), ("customer", "Kunde"), ("amount", "Betrag", "num"), ("status", "Status")],
+     rows, row_attrs="attrs") %}
+  {%- set inv = row.invoice %}
+  {%- if key == "number" %}<a href="/rechnungen/{{ inv.id }}">{{ "Entwurf" if inv.status == "draft" else inv.number }}</a>
+  {%- elif key == "date" %}{{ row.day.strftime("%d.%m.%Y") }}
+  {%- elif key == "customer" %}{{ row.customer or "ohne Kunde" }}
+  {%- elif key == "amount" %}{{ format_eur(row.amount) }}
+  {%- else %}{{ m.pill(row.badge[0], row.badge[1]) }}{% endif -%}
+{% endcall %}
+{% if has_final %}
+<p class="sum">Summe ({{ rows|rejectattr("invoice.status", "equalto", "draft")|list|length }} Rechnungen, ohne Entwürfe): <strong>{{ format_eur(total) }}</strong></p>
+{% endif %}
+{% elif any_invoices %}
+<p class="hint empty">Keine Rechnungen für diese Suche.</p>
+{% else %}
+<p class="hint empty">Noch keine Rechnung angelegt.</p>
+{% endif %}

@@ -92,7 +92,7 @@ def test_list_newest_first_and_badges(invoices):
     text = client.get(f"/rechnungen?jahr={today.year}").text
     order = re.findall(r'data-number="([^"]+)"', text)
     assert order == sorted(order, reverse=True)
-    assert "überfällig" in text and "badge overdue" in text
+    assert "überfällig" in text and "pill-overdue" in text
     assert "bezahlt" in text and "storniert" in text
 
 

@@ -1,14 +1,15 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Kunde löschen – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Kunde löschen</h1>
+{{ m.page_header("Kunde löschen") }}
 <section class="card narrow">
   <p>Wirklich löschen: <strong>{{ customer.company or customer.name }}</strong>, {{ customer.zip_code }} {{ customer.city }}?</p>
   <p class="hint">Entwürfe bleiben erhalten und verlieren nur die Kundenzuordnung. Bereits erstellte Rechnungen bleiben unverändert.</p>
-  <form method="post" action="/kunden/{{ customer.id }}/loeschen">
+  <form method="post" action="/kunden/{{ customer.id }}/loeschen" class="form-actions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="primary">Endgültig löschen</button>
-    <a href="/kunden">Abbrechen</a>
+    <button type="submit" class="primary danger">Endgültig löschen</button>
+    <a class="button" href="/kunden">Abbrechen</a>
   </form>
 </section>
 {% endblock %}

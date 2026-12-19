@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Einstellungen – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Einstellungen</h1>
+{{ m.page_header("Einstellungen") }}
 {% include "partials/settings_company.html" %}
 {% include "partials/settings_bank.html" %}
 {% include "partials/settings_calc.html" %}

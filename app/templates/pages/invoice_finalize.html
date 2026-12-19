@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Rechnung finalisieren – Rechnungstool{% endblock %}
 {% block content %}
-<h1>Rechnung finalisieren</h1>
+{{ m.page_header("Rechnung finalisieren") }}
 <section class="card narrow">
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  {% if company_error %}<p><a href="/einstellungen">Zu den Einstellungen</a></p>{% endif %}
+  {% if company_error %}<p><a class="button" href="/einstellungen">Zu den Einstellungen</a></p>{% endif %}
   {% if bambuddy_note %}<p class="hint" role="status">{{ bambuddy_note }}</p>{% endif %}
   <dl class="calc">
     <dt>Kunde</dt><dd>{{ customer.name if customer else "– kein Kunde gewählt –" }}</dd>
@@ -13,12 +14,12 @@
   </dl>
   <p>Die Rechnung bekommt jetzt ihre Nummer, das heutige Datum und ein PDF.
      Danach lässt sie sich <strong>nicht mehr ändern</strong> – Fehler nur noch per Storno.</p>
-  <form method="post" action="/rechnungen/{{ invoice.id }}/finalisieren">
+  <form method="post" action="/rechnungen/{{ invoice.id }}/finalisieren" class="form-actions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {# the confirmed total: finalizing refuses if the price changed in the meantime #}
     <input type="hidden" name="expected_total" value="{{ totals.total }}">
     <button type="submit" class="primary">Jetzt finalisieren</button>
-    <a href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
+    <a class="button" href="/rechnungen/{{ invoice.id }}">Abbrechen</a>
   </form>
 </section>
 {% endblock %}

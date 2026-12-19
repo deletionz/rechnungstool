@@ -35,7 +35,7 @@
 {#- Table that becomes one card per row below 768 px.
     columns: list of (key, label) or (key, label, css class, e.g. "num").
     rows: any objects; each cell shows row[key], or what a {% call(row, key) %} block returns. -#}
-{% macro data_table(columns, rows, empty="Keine Einträge.", id=none) -%}
+{% macro data_table(columns, rows, empty="Keine Einträge.", id=none, row_attrs=none) -%}
 {% if rows %}
 <table class="data-table"{% if id %} id="{{ id }}"{% endif %}>
   <thead>
@@ -43,7 +43,7 @@
   </thead>
   <tbody>
     {% for row in rows %}
-    <tr>
+    <tr{% if row_attrs %} {{ row[row_attrs] }}{% endif %}>
       {%- for col in columns %}
       <td data-label="{{ col[1] }}"{% if col|length > 2 and col[2] %} class="{{ col[2] }}"{% endif %}>{% if caller is defined %}{{ caller(row, col[0]) }}{% else %}{{ row[col[0]] }}{% endif %}</td>
       {%- endfor %}
@@ -69,4 +69,26 @@
   {% if hint %}<span class="hint" id="f-{{ name }}-hint">{{ hint }}</span>{% endif %}
   {% if error %}<span class="error" id="f-{{ name }}-error" role="alert">{{ error }}</span>{% endif %}
 </label>
+{%- endmacro %}
+
+
+{#- Live-search form: GET fallback without JavaScript, htmx swaps the region #results.
+    A {% call %} block adds more controls (filters) after the search field; those then
+    also trigger on `change`. -#}
+{% macro search_form(action, q, label="Suche", placeholder="Suchen …") -%}
+<form class="search-form" method="get" action="{{ action }}" role="search"
+      hx-get="{{ action }}" hx-target="#results" hx-push-url="true" hx-sync="this:replace"
+      hx-trigger="input changed delay:250ms, search{% if caller is defined %}, change{% endif %}">
+  <label class="field search-field">
+    <span class="field-label">{{ label }}</span>
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ placeholder }}" maxlength="100" autocomplete="off">
+  </label>
+  {% if caller is defined %}{{ caller() }}{% endif %}
+  <button type="submit" class="primary search-submit">{{ icon("search") }}<span>Suchen</span></button>
+</form>
+{%- endmacro %}
+
+{#- Small action links/buttons in a table cell. -#}
+{% macro row_actions() -%}
+<span class="row-actions">{{ caller() }}</span>
 {%- endmacro %}

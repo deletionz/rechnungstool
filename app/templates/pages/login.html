@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Anmelden – Rechnungstool{% endblock %}
 {% block content %}
 <section class="card narrow auth-card">
@@ -6,12 +7,8 @@
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="/login">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Benutzername
-      <input name="username" value="{{ username }}" autocomplete="username" autofocus required>
-    </label>
-    <label>Passwort
-      <input type="password" name="password" autocomplete="current-password" required>
-    </label>
+    {{ m.field("username", "Benutzername", value=username or "", autocomplete="username", required=true) }}
+    {{ m.field("password", "Passwort", type="password", autocomplete="current-password", required=true) }}
     <button type="submit" class="primary wide">Anmelden</button>
   </form>
 </section>
