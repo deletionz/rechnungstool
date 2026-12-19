@@ -289,3 +289,49 @@ def test_sort_key_normalizes():
     assert sort_key("  Bambu  Lab ", "PLA", "Basic", "Weiß") == "bambu lab|pla|basic|weiss"
     assert sort_key("", "ß", "", "") == "|ss||"
     assert sort_key("BAMBU LAB", "pla", "basic", "WEISS") == sort_key("bambu lab", "PLA", "Basic", "weiss")
+
+
+def _filament_sorts_ddl(db_path) -> str:
+    con = sqlite3.connect(db_path)
+    try:
+        return con.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'filament_sorts'"
+        ).fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_check_constraint_name_matches_metadata(tmp_path):
+    migrated = tmp_path / "migrated.sqlite3"
+    run_migrations(migrated)
+    created = tmp_path / "created.sqlite3"
+    engine = create_engine(f"sqlite:///{created.as_posix()}")
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        engine.dispose()
+    for path in (migrated, created):
+        ddl = _filament_sorts_ddl(path)
+        assert "CONSTRAINT ck_filament_sorts_remaining_g_nonneg CHECK" in ddl, ddl
+        assert "ck_filament_sorts_ck_" not in ddl
+
+
+def test_same_key_may_exist_once_per_source(db):
+    from sqlalchemy.exc import IntegrityError
+
+    key = sort_key("", "PLA", "", "")
+    db.add_all([FilamentSort(key=key, source="local", material="PLA"),
+                FilamentSort(key=key, source="bambuddy", material="PLA")])  # fmt: skip
+    db.commit()
+    db.add(FilamentSort(key=key, source="bambuddy", material="pla"))
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+    assert len(db.scalars(select(FilamentSort)).all()) == 2
+
+
+def test_unique_constraint_on_source_and_key_in_migrated_ddl(tmp_path):
+    db_path = tmp_path / "uq.sqlite3"
+    run_migrations(db_path)
+    ddl = _filament_sorts_ddl(db_path)
+    assert 'CONSTRAINT uq_filament_sorts_source_key UNIQUE (source, "key")' in ddl, ddl

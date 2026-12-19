@@ -95,10 +95,14 @@ class FilamentSort(Base):
     """A filament sort (brand/material/subtype/color), from Bambuddy spools or a v1 filament."""
 
     __tablename__ = "filament_sorts"
-    __table_args__ = (CheckConstraint("remaining_g >= 0", name="remaining_g_nonneg"),)
+    __table_args__ = (
+        CheckConstraint("remaining_g >= 0", name="remaining_g_nonneg"),
+        # A local sort and a Bambuddy sort may share a key (Bambuddy wins, local "überschrieben").
+        UniqueConstraint("source", "key", name="uq_filament_sorts_source_key"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    key: Mapped[str] = mapped_column(unique=True)  # app.filament_sorts.sort_key(...)
+    key: Mapped[str]  # app.filament_sorts.sort_key(...)
     source: Mapped[str]  # "bambuddy" | "local"
     brand: Mapped[str] = mapped_column(default="")
     material: Mapped[str] = mapped_column(default="")

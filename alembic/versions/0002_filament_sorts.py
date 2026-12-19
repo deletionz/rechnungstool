@@ -36,9 +36,10 @@ def upgrade() -> None:
     sa.Column('price_mismatch', sa.Boolean(), nullable=False),
     sa.Column('stale', sa.Boolean(), nullable=False),
     sa.Column('synced_at', sa.DateTime(), nullable=True),
-    sa.CheckConstraint('remaining_g >= 0', name='ck_filament_sorts_remaining_g_nonneg'),
+    # Short name: the naming convention (ck_%(table_name)s_%(constraint_name)s) adds the prefix.
+    sa.CheckConstraint('remaining_g >= 0', name='remaining_g_nonneg'),
     sa.PrimaryKeyConstraint('id', name='pk_filament_sorts'),
-    sa.UniqueConstraint('key', name='uq_filament_sorts_key')
+    sa.UniqueConstraint('source', 'key', name='uq_filament_sorts_source_key')
     )
     with op.batch_alter_table('app_settings', schema=None) as batch_op:
         batch_op.add_column(sa.Column('filament_low_grams', sa.Integer(), nullable=False,
@@ -51,7 +52,7 @@ def upgrade() -> None:
 def _local_filaments_to_sorts() -> None:
     """Each v1 local filament becomes a sort; its articles point to the sort's key.
 
-    Names that normalize to the same key share one sort (the oldest filament's price). Every
+    Names that normalize to the same key share one sort (unique per source and key) (the oldest filament's price). Every
     article keeps its own filament's current price as fallback, so its price does not change.
     `local_filaments` stays (unused). Text values are copied as stored (Decimal text).
     """
@@ -88,8 +89,9 @@ def _local_filaments_to_sorts() -> None:
 
 
 def downgrade() -> None:
-    # Articles moved to sorts cannot point back exactly; v1 code treats them as "no filament
-    # source" and uses their stored fallback price.
+    """Lossy, not supported for real data: articles moved to filament_source="sort" are NOT
+    pointed back to local_filaments (v1 code then sees no filament source and uses their stored
+    fallback price); the filament_sorts table and both settings columns are dropped."""
     with op.batch_alter_table('app_settings', schema=None) as batch_op:
         batch_op.drop_column('filament_sync_note')
         batch_op.drop_column('filament_low_grams')
