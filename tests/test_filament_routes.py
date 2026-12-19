@@ -255,3 +255,20 @@ def test_removing_key_clears_note_and_page_hides_stored_note_without_client(conf
         get_settings(db).filament_sync_note = "Alter Grund XYZ"  # stored note, but no client
         db.commit()
     assert "Alter Grund XYZ" not in configured.get("/filament").text
+
+
+def test_level_bar_only_for_inventory_sorts_with_spools_and_is_clamped(configured):
+    add_sort(source="bambuddy", brand="Musterfila", material="PLA", color="Weiß",
+             remaining=700, spool_count=1)  # fmt: skip
+    add_sort(source="bambuddy", brand="Musterfila", material="PETG", color="Blau",
+             remaining=5000, spool_count=1)  # more than 1 kg per spool: clamp  # fmt: skip
+    add_sort(source="local", material="ABS", color="Grau", remaining=800)
+    html = configured.get("/filament").text
+    assert html.count('class="meter') == 2  # not for the local sort
+    assert "ca. Füllstand bei 1-kg-Spulen" in html
+    assert "width: 70%" in html and "width: 100%" in html
+    assert "width: 500%" not in html
+
+
+def test_filament_search_placeholder_is_short(auth_client):
+    assert 'placeholder="Sorte suchen …"' in auth_client.get("/filament").text

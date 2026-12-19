@@ -8,11 +8,11 @@
   {%- elif key == "material" %}{{ r.material }}{% if r.subtype %} {{ r.subtype }}{% endif %}
   {%- elif key == "color" %}{% set d = dot(r.rgba) %}<span class="swatch"><span class="swatch-color{% if not d %} is-unknown{% endif %}"{% if d %} style="background:{{ d }}"{% endif %} aria-hidden="true"></span><span>{{ r.color or "–" }}</span></span>
   {%- elif key == "spools" %}{{ r.spool_count if r.source == "bambuddy" else "–" }}
-  {%- elif key == "rest" %}{% if r.remaining_g is none %}–{% else %}
-    {#- level bar like Bambuddy's AMS slot, measured in 1-kg spools (at least one per spool) -#}
-    {%- set spools = [r.spool_count, (r.remaining_g + 999) // 1000, 1]|max %}
-    {%- set pct = [r.remaining_g * 100 // (spools * 1000), 100]|min -%}
-    <span class="level"><span>{{ r.remaining_g }}</span><span class="meter{% if r.id in low_ids %} is-low{% endif %}" aria-hidden="true"><span style="width: {{ pct }}%"></span></span></span>{% endif %}
+  {%- elif key == "rest" %}{% if r.remaining_g is none %}–{% elif r.source == "bambuddy" and r.spool_count and r.spool_count > 0 %}
+    {#- level bar like Bambuddy's AMS slot; only meaningful for inventory sorts: scale = spools x 1000 g -#}
+    {%- set pct = [[r.remaining_g * 100 // (r.spool_count * 1000), 0]|max, 100]|min -%}
+    <span class="level" title="ca. Füllstand bei 1-kg-Spulen: {{ pct }} %"><span>{{ r.remaining_g }}</span><span class="meter{% if r.id in low_ids %} is-low{% endif %}" role="img" aria-label="ca. Füllstand bei 1-kg-Spulen: {{ pct }} %"><span style="width: {{ pct }}%"></span></span></span>
+  {%- else %}{{ r.remaining_g }}{% endif %}
   {%- elif key == "price" %}{{ price(r.price_per_kg) }}
   {%- elif key == "flags" %}<span class="flags">
     {%- if r.source == "local" %}{{ m.pill("lokal") }} {% endif %}

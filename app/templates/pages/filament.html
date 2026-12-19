@@ -14,7 +14,7 @@
 <p class="hint">Stand: {{ synced_at }}</p>
 {% if note %}<p class="notice error" role="status">Bambuddy: {{ note }} Es gilt der zuletzt geladene Stand.</p>{% endif %}
 <section class="card">
-  {{ m.search_form("/filament", q, label="Suche (Hersteller, Material oder Farbe)") }}
+  {{ m.search_form("/filament", q, label="Suche (Hersteller, Material oder Farbe)", placeholder="Sorte suchen …") }}
 </section>
 <section class="card" id="results" aria-live="polite">
   {% include "partials/filament_results.html" %}
