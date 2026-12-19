@@ -1,9 +1,12 @@
+import sqlite3
 from collections.abc import Iterator
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, MetaData, create_engine, event
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -115,8 +118,54 @@ def get_db() -> Iterator[Session]:
         yield session
 
 
+def _current_revision(db_path: Path) -> str | None | bool:
+    """Stored Alembic revision of an existing database; None = tables but no revision (v1 data
+    from before Alembic), False = no tables at all (fresh file)."""
+    conn = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True, timeout=30)
+    try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not tables:
+            return False
+        if "alembic_version" not in tables:
+            return None
+        row = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def _backup_before_migration(db_path: Path, cfg: AlembicConfig) -> Path | None:
+    """Copy a database that is behind the newest revision to
+    `<data_dir>/backups/vor-update-<YYYYMMDD-HHMMSS>-<rev>.sqlite3` (SQLite backup API, a
+    consistent copy). Never for a missing/empty (fresh) database or one that is up to date.
+    The name does not match the nightly pattern, so pruning never deletes it."""
+    db_path = Path(db_path)
+    if not db_path.is_file():
+        return None
+    current = _current_revision(db_path)
+    if current is False:
+        return None
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+    if current == head:
+        return None
+    target_dir = db_path.parent / "backups"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"vor-update-{datetime.now():%Y%m%d-%H%M%S}-{current or 'v1'}.sqlite3"
+    src = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=30)
+    try:
+        dst = sqlite3.connect(target)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+    return target
+
+
 def run_migrations(db_path: Path) -> None:
     cfg = AlembicConfig()
     cfg.set_main_option("script_location", str(ALEMBIC_DIR))
     cfg.set_main_option("sqlalchemy.url", f"sqlite:///{Path(db_path).as_posix()}")
+    _backup_before_migration(Path(db_path), cfg)
     command.upgrade(cfg, "head")

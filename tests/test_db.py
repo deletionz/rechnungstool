@@ -52,3 +52,51 @@ def test_invoice_number_unique(tmp_path):
 
 def test_create_app_runs_migrations(client, config):
     assert (config.data_dir / "rechnungstool.sqlite3").exists()
+
+
+def _backups(tmp_path):
+    d = tmp_path / "backups"
+    return sorted(d.iterdir()) if d.is_dir() else []
+
+
+def test_migration_of_old_database_makes_backup_first(tmp_path):
+    import sqlite3
+
+    from alembic.config import Config
+    from alembic import command
+
+    from app.db import ALEMBIC_DIR
+
+    db_path = tmp_path / "old.sqlite3"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(ALEMBIC_DIR))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path.as_posix()}")
+    command.upgrade(cfg, "0001")
+    with sqlite3.connect(db_path) as c:
+        c.execute("CREATE TABLE marker (x TEXT)")
+        c.execute("INSERT INTO marker VALUES ('Alt GmbH')")
+    assert _backups(tmp_path) == []
+
+    run_migrations(db_path)
+
+    files = _backups(tmp_path)
+    assert len(files) == 1
+    name = files[0].name
+    assert name.startswith("vor-update-") and name.endswith("-0001.sqlite3")
+    from app.backup import BACKUP_PATTERN
+
+    assert not BACKUP_PATTERN.match(name)  # the nightly prune never touches it
+    with sqlite3.connect(files[0]) as c:
+        assert c.execute("SELECT x FROM marker").fetchone() == ("Alt GmbH",)
+        assert c.execute("SELECT version_num FROM alembic_version").fetchone() == ("0001",)
+
+    run_migrations(db_path)  # already at head: no further copy
+    assert len(_backups(tmp_path)) == 1
+
+
+def test_fresh_database_gets_no_backup(tmp_path):
+    run_migrations(tmp_path / "new.sqlite3")
+    assert _backups(tmp_path) == []
+    (tmp_path / "empty.sqlite3").touch()  # an empty file is still a fresh database
+    run_migrations(tmp_path / "empty.sqlite3")
+    assert _backups(tmp_path) == []
