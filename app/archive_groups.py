@@ -23,7 +23,7 @@ def is_ok(item: ArchiveItem) -> bool:
     return (item.status or "completed") not in BAD_STATUS
 
 
-def _newest(item: ArchiveItem) -> tuple:
+def newest(item: ArchiveItem) -> tuple:
     return (item.created_at is not None, item.created_at.isoformat() if item.created_at else "", item.id)
 
 
@@ -45,9 +45,9 @@ class ArchiveGroup:
 def group_archives(items: list[ArchiveItem]) -> list[ArchiveGroup]:
     """Groups of the usable archives, newest model first."""
     groups: dict[str, ArchiveGroup] = {}
-    for item in sorted((i for i in items if is_ok(i)), key=_newest, reverse=True):
+    for item in sorted((i for i in items if is_ok(i)), key=newest, reverse=True):
         groups.setdefault(model_key(item), ArchiveGroup(model_key(item))).variants.append(item)
-    return sorted(groups.values(), key=lambda g: _newest(g.default), reverse=True)
+    return sorted(groups.values(), key=lambda g: newest(g.default), reverse=True)
 
 
 def search_fields(item: ArchiveItem) -> tuple[str, ...]:

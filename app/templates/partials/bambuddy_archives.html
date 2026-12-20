@@ -1,16 +1,27 @@
-{# Tiles of the import grid: fixed 4:3 picture (a missing/broken picture shows the quiet
-   placeholder instead), title in at most two lines, values, button at the bottom. #}
+{# Cards of the archive page: fixed 4:3 picture (a missing picture shows the reason or the quiet
+   placeholder), title in at most two lines, values, button at the bottom. #}
 {% import "macros.html" as m %}
-{% if error and first_page %}
-<li class="tile-note">
+{% macro action(t, label) %}
+{% if invoice %}
+  <form method="post" action="/rechnungen/{{ invoice_ref }}/bambuddy/{{ t.id }}" data-submit-once>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field tile-qty"><span class="field-label">Menge</span>
+      <input type="text" name="quantity" inputmode="numeric" value="1" size="3"></label>
+    <button type="submit" class="primary" aria-label="{{ t.name }} zur Rechnung hinzufügen">{{ label }}</button>
+  </form>
+{% else %}
+  <a class="button primary" href="/bambuddy/import/{{ t.id }}">Als Produkt übernehmen</a>
+{% endif %}
+{% endmacro %}
+{% if error %}
+<div class="tile-note">
   <p class="error" role="alert">{{ error }}</p>
   {% if not_configured %}<p><a href="/einstellungen#bambuddy">Zu den Einstellungen</a></p>{% endif %}
-</li>
-{% elif error %}
-<li class="tile-note"><p class="error" role="alert">{{ error }}</p></li>
-{% elif not tiles and first_page %}
-<li class="tile-note"><p class="hint empty">Keine Archive gefunden.</p></li>
+</div>
+{% elif not tiles %}
+<p class="hint empty">Keine Archive gefunden.</p>
 {% endif %}
+<ul class="list tiles import-grid">
 {% for t in tiles %}
 <li class="tile card">
   <div class="tile-thumb">
@@ -19,24 +30,32 @@
     <span class="tile-placeholder" hidden>{{ m.icon("box") }}<span>Keine Vorschau</span></span>
   </div>
   <strong class="tile-title" title="{{ t.name }}">{{ t.name }}</strong>
-  <span class="hint tile-values">{% if t.grams %}{{ t.grams }} g{% endif %}{% if t.grams and t.duration %} · {% endif %}{{ t.duration }}</span>
+  <span class="hint tile-values">{% if t.grams %}{{ t.grams }} g{% endif %}{% if t.grams and t.duration %} · {% endif %}{{ t.duration }}{% if t.date %} · {{ t.date }}{% endif %}</span>
+  <span class="tile-pills">
+    {% if t.product %}{{ m.pill("paid", "Produkt vorhanden") }}{% endif %}
+    {% if t.status %}{{ m.pill("knapp", "fehlgeschlagen" if t.status == "failed" else "abgebrochen") }}{% endif %}
+    {% if t.prints and t.prints > 1 %}<span class="hint">{{ t.prints }} Drucke</span>{% endif %}
+  </span>
   <div class="tile-action">
-  {% if invoice %}
-  <form method="post" action="/rechnungen/{{ invoice_ref }}/bambuddy/{{ t.id }}" data-submit-once>
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="field tile-qty"><span class="field-label">Menge</span>
-      <input type="text" name="quantity" inputmode="numeric" value="1" size="3"></label>
-    <button type="submit" class="primary" aria-label="{{ t.name }} zur Rechnung hinzufügen">Hinzufügen</button>
-  </form>
+  {% if t.product and not invoice %}
+    <a class="button" href="/artikel/{{ t.product.id }}/bearbeiten">Zum Produkt</a>
   {% else %}
-  <a class="button primary" href="/bambuddy/import/{{ t.id }}">Als Produkt übernehmen</a>
+    {{ action({"id": t.action_id if t.action_id is defined else t.id, "name": t.name}, "Hinzufügen") }}
   {% endif %}
   </div>
+  {% if t.variants %}
+  <details class="tile-variants">
+    <summary>{{ t.variants | length }} Varianten</summary>
+    <ul class="variant-list">
+      {% for v in t.variants %}
+      <li>
+        <span class="hint">{{ v.date or "ohne Datum" }}{% if v.grams %} · {{ v.grams }} g{% endif %}{% if v.duration %} · {{ v.duration }}{% endif %}</span>
+        {% if invoice %}{{ action(v, "Diese Variante") }}{% else %}<a class="button" href="/bambuddy/import/{{ v.id }}">Diese Variante</a>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
 </li>
 {% endfor %}
-{% if more %}
-<li class="tile-more">
-  <a class="button" href="/bambuddy/archive?{{ more }}" hx-get="/bambuddy/archive?{{ more }}"
-     hx-target="closest li" hx-swap="outerHTML">mehr laden</a>
-</li>
-{% endif %}
+</ul>

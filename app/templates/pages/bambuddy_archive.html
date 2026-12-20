@@ -3,11 +3,19 @@
 {% block title %}Aus Bambuddy – Rechnungstool{% endblock %}
 {% block content %}
 {{ m.page_header("Aus Bambuddy") }}
-<p class="hint">Druckarchiv von Bambuddy. Ein Archiv wird zu einem Produkt mit Gewicht und Druckzeit;
-   beim nächsten Mal wird es wiedererkannt.</p>
-<ul class="list tiles import-grid">
+<p class="hint">Druckarchiv von Bambuddy, ein Modell pro Karte (das neueste fertige Archiv). Ein Archiv wird
+   zu einem Produkt mit Gewicht und Druckzeit; beim nächsten Mal wird es wiedererkannt.</p>
+{% if not not_configured %}
+<section class="card">
+  {% call m.search_form("/bambuddy/archive", q, label="Suche (Name)") %}
+  {% if invoice %}<input type="hidden" name="rechnung" value="{{ invoice_ref }}">{% endif %}
+  <label class="check"><input type="checkbox" name="alle" value="1"{% if show_all %} checked{% endif %}> Alle anzeigen (auch fehlgeschlagene und doppelte)</label>
+  {% endcall %}
+</section>
+{% endif %}
+<div id="results" aria-live="polite">
   {% include "partials/bambuddy_archives.html" %}
-</ul>
+</div>
 <p class="form-actions">
   {% if invoice %}<a class="button" href="/rechnungen/{{ invoice_ref }}">Zurück zum Entwurf</a>{% else %}<a class="button" href="/artikel">Zurück zu den Artikeln</a>{% endif %}
 </p>

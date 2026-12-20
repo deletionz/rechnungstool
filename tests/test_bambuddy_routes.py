@@ -212,23 +212,43 @@ def test_archive_page_lists_tiles(configured, mock, make_draft):
     assert r.status_code == 200 and "<html" in r.text
     assert "Muster-Vase" in r.text and "halter_klein.gcode.3mf" in r.text
     assert "/bambuddy/vorschau/101" in r.text
-    assert "42,5 g" in r.text and "2 h" in r.text
+    assert "42,5 g" in r.text and "2 h" in r.text and "01.12.2026" in r.text
     assert f'action="/rechnungen/{iid}/bambuddy/101"' in r.text
-    assert KEY not in r.text
-    assert route.calls.last.request.url.params["limit"] == "24"
+    assert KEY not in r.text and 'name="q"' in r.text and "Alle anzeigen" in r.text
+    assert route.calls.last.request.url.params["limit"] == "200"
 
 
-def test_archive_page_htmx_partial_and_load_more(configured, mock, make_draft):
+def _arch(i, name, status="completed", day=1, **over):
+    return dict(fixture("archives.json")[0], id=i, print_name=name, status=status,
+                created_at=f"2026-12-{day:02d}T10:00:00", content_hash=f"h{i}", **over)
+
+
+def test_archive_page_groups_by_model_and_hides_failed(configured, mock):
+    mock.get("/api/v1/archives/").respond(json=[
+        _arch(1, "Vase", day=1), _arch(2, "  vase ", day=5, run_count=3),  # same model
+        _arch(3, "VASE", status="failed", day=9),  # newest, but failed
+        _arch(4, "Halter", status="cancelled", day=2),  # only failed: hidden
+        _arch(5, "Dose", day=3),
+    ])
+    r = configured.get("/bambuddy/archive")
+    assert r.text.count('class="tile card"') == 2  # Vase, Dose
+    assert 'action="/rechnungen' not in r.text and 'href="/bambuddy/import/2"' in r.text  # default: newest ok
+    assert "4 Drucke" in r.text  # 1 + 3 runs
+    assert "2 Varianten" in r.text and "Halter" not in r.text
+    everything = configured.get("/bambuddy/archive?alle=1").text
+    assert everything.count('class="tile card"') == 5 and "fehlgeschlagen" in everything
+
+
+def test_archive_page_search_and_product_pill(configured, mock, make_draft):
     iid = make_draft()
-    page = [dict(fixture("archives.json")[0], id=i) for i in range(1, 25)]  # a full page
-    route = mock.get("/api/v1/archives/").respond(json=page)
-    r = configured.get(f"/bambuddy/archive?rechnung={iid}&offset=24", headers={"HX-Request": "true"})
-    assert r.status_code == 200 and "<html" not in r.text
-    assert route.calls.last.request.url.params["offset"] == "24"
-    assert f"/bambuddy/archive?rechnung={iid}&amp;offset=48" in r.text  # "mehr laden"
-    short = mock.get("/api/v1/archives/").respond(json=page[:3])
-    r = configured.get(f"/bambuddy/archive?rechnung={iid}", headers={"HX-Request": "true"})
-    assert "mehr laden" not in r.text.lower() and short.called
+    mock.get("/api/v1/archives/").respond(json=[
+        _arch(1, "Vase", day=1), _arch(2, "Vase", day=5), _arch(5, "Dose", day=3)])
+    _article(content_hash="h1")  # the OLDER variant is a product: the model counts as one
+    r = configured.get(f"/bambuddy/archive?rechnung={iid}")
+    assert r.text.count("Produkt vorhanden") == 1
+    assert f'action="/rechnungen/{iid}/bambuddy/1"' in r.text  # direct add via the known variant
+    found = configured.get("/bambuddy/archive?q=dos", headers={"HX-Request": "true"})
+    assert "Dose" in found.text and "Vase" not in found.text and "<html" not in found.text
 
 
 def test_archive_page_renders_when_bambuddy_hangs(configured, mock, make_draft):

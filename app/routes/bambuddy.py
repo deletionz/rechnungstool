@@ -39,6 +39,7 @@ from app.bambuddy import (
     get_bambuddy_client,
     thumbnail_cache_dir,
 )
+from app.archive_groups import BAD_STATUS, group_archives, newest, search_fields
 from app.clock import local_now
 from app.db import get_db
 from app.filaments import filament_rows, list_filaments, match_filament
@@ -49,15 +50,15 @@ from app.routes.articles import (
     STR_FIELDS, _apply, _parse, _save_bom, _save_filaments, article_form, filament_view,
 )
 from app.routes.invoices import Id, _get_draft
-from app.templating import render
+from app.search import clean_query, matches
+from app.templating import render, render_results
 
 router = APIRouter()
 log = logging.getLogger(__name__)
 
 ArchiveId = Annotated[int, PathParam(ge=1, le=2_147_483_647)]
-PAGE_SIZE = 24
+ARCHIVE_LIMIT = 200  # archives read per visit; the page groups them (no paging)
 NEW = "neu"  # `rechnung` value of the unsaved "Neue Rechnung" page
-MAX_OFFSET = 100_000
 
 PLACEHOLDER_HEADERS = {
     "Cache-Control": "no-store",
@@ -179,46 +180,73 @@ def _load_archive(
 # ---- archive overview ---------------------------------------------------------------------
 
 
-def _tile(item: ArchiveItem) -> dict:
-    minutes = archive_minutes(item)
-    return {"id": item.id, "name": item.name, "grams": plain(item.grams),
-            "duration": _duration(minutes)}  # fmt: skip
+def _date(item: ArchiveItem) -> str:
+    return item.created_at.strftime("%d.%m.%Y") if item.created_at else ""
+
+
+def _tile(item: ArchiveItem, products: dict[str, Article]) -> dict:
+    return {
+        "id": item.id, "name": item.name, "grams": plain(item.grams),
+        "duration": _duration(archive_minutes(item)), "date": _date(item),
+        "status": item.status if item.status in BAD_STATUS else None,
+        "product": products.get(item.content_hash or ""),
+    }  # fmt: skip
+
+
+def _cards(items: list[ArchiveItem], products: dict[str, Article], show_all: bool) -> list[dict]:
+    """One card per model (default variant + the others), or every archive with `show_all`."""
+    if show_all:
+        ordered = sorted(items, key=newest, reverse=True)
+        return [{**_tile(i, products), "variants": [], "prints": None, "action_id": i.id}
+                for i in ordered]  # fmt: skip
+    cards = []
+    for group in group_archives(items):
+        tile = _tile(group.default, products)
+        known = next((v for v in group.variants if v.content_hash in products), None)
+        cards.append({
+            **tile, "prints": group.prints, "product": products.get(known.content_hash) if known else None,
+            "action_id": (known or group.default).id,
+            "variants": [_tile(v, products) for v in group.variants] if len(group.variants) > 1 else [],
+        })  # fmt: skip
+    return cards
 
 
 @router.get("/bambuddy/archive")
 def archive_page(
     request: Request,
     rechnung: str = "",
-    offset: str = "0",
+    q: str = "",
+    alle: str = "",
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
-    """Archive tiles; htmx requests get only the tiles (for "mehr laden"), others the full page."""
+    """Archive cards grouped by model (live search); `alle=1` shows every archive ungrouped,
+    failed ones included. htmx requests get only the result region."""
     invoice = _optional_invoice(request, db, rechnung)
-    start = parse_int(offset, maximum=MAX_OFFSET) or 0
+    q, show_all = clean_query(q), bool(alle)
     tiles: list[dict] = []
     error = None
     if client is None:
         error = "Bambuddy ist noch nicht eingerichtet."
     else:
         try:
-            tiles = [_tile(i) for i in client.list_archives(limit=PAGE_SIZE, offset=start)]
+            items = client.list_archives(limit=ARCHIVE_LIMIT)
+            items = [i for i in items if matches(q, *search_fields(i))]
+            products = {
+                a.content_hash: a for a in db.scalars(
+                    select(Article).where(Article.kind == "print", Article.content_hash.is_not(None))
+                    .order_by(Article.id.desc())
+                )
+            }  # fmt: skip
+            tiles = _cards(items, products, show_all)
         except BambuddyError as exc:
             error = str(exc)
-    more = None
-    if len(tiles) == PAGE_SIZE:
-        query = {"rechnung": _ref(invoice)} if invoice else {}
-        more = urlencode({**query, "offset": start + PAGE_SIZE})
-    template = (
-        "partials/bambuddy_archives.html"
-        if request.headers.get("HX-Request")
-        else "pages/bambuddy_archive.html"
-    )
-    return render(
-        request, template, user=user, tiles=tiles, error=error, more=more, invoice=invoice,
-        invoice_ref=_ref(invoice), nav_active=_nav(invoice), not_configured=client is None,
-        first_page=start == 0,
+    return render_results(
+        request, "pages/bambuddy_archive.html", "partials/bambuddy_archives.html", user=user,
+        tiles=tiles, error=error, invoice=invoice, invoice_ref=_ref(invoice),
+        nav_active=_nav(invoice), not_configured=client is None, first_page=True, q=q,
+        show_all=show_all,
     )  # fmt: skip
 
 
