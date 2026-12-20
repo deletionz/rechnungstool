@@ -40,7 +40,20 @@ _MINUTE = Decimal(60)
 
 
 class BambuddyError(Exception):
-    """Bambuddy is unreachable, refuses us or answers nonsense. The message is user-facing."""
+    """Bambuddy is unreachable, refuses us or answers nonsense. The message is user-facing.
+
+    `reason` (thumbnails only) is a short German phrase for the placeholder picture.
+    """
+
+    def __init__(self, message: str = "", reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+REASON_FORBIDDEN = "Key darf Bilder nicht lesen"
+REASON_DOWN = "Bambuddy nicht erreichbar"
+REASON_NO_IMAGE = "kein Bild in Bambuddy"
+REASON_OTHER = "Bambuddy meldet einen Fehler"
 
 
 @dataclass(frozen=True)
@@ -53,6 +66,21 @@ class ArchiveItem:
     filament_color: str | None
     content_hash: str | None
     created_at: datetime | None
+    status: str | None = None  # "completed" | "failed" | "cancelled" | "aborted" | None
+    run_count: int | None = None
+    filename: str | None = None
+    print_name: str | None = None
+
+
+@dataclass(frozen=True)
+class FilamentRequirement:
+    """One filament of a 3MF (`GET /archives/{id}/filament-requirements`, key `filaments`)."""
+
+    type: str  # "PLA", "PETG", ...
+    color: str  # "#RRGGBB" (3MF `color`), may be empty
+    grams: Decimal | None
+    slot_id: int | None = None
+    brand: str | None = None  # derived from `tray_info_idx` (Bambu preset ids), else None
 
 
 @dataclass(frozen=True)
@@ -80,7 +108,7 @@ class _Reply:
 _MEDIA_TOKENS: dict[tuple[str, str], tuple[float, str | None]] = {}
 # After a transport/auth failure thumbnails are not requested again for a while: one archive
 # page asks for up to 24 images in separate requests and must not wait 24 times for a timeout.
-_THUMBNAIL_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
+_THUMBNAIL_DOWN: dict[str, tuple[float, str, str | None]] = {}  # base_url -> (until, message)
 THUMBNAIL_PAUSE_SECONDS = 30.0
 # Same for the spool inventory (filament page, pricing): one timeout per pause window.
 _SPOOLS_DOWN: dict[str, tuple[float, str]] = {}  # base_url -> (until, message)
@@ -153,7 +181,38 @@ def _archive_from_json(raw: object) -> ArchiveItem | None:
         filament_color=_text(raw.get("filament_color"), 50),
         content_hash=_text(raw.get("content_hash")),
         created_at=_datetime(raw.get("created_at")),
+        status=(_text(raw.get("status"), 30) or "").casefold() or None,
+        run_count=_count(raw.get("run_count")),
+        filename=_text(raw.get("filename")),
+        print_name=_text(raw.get("print_name")),
     )  # fmt: skip
+
+
+_BAMBU_PRESET = re.compile(r"GF[A-Z]\d{2}")
+
+
+def _brand_from_tray(tray_info_idx: object) -> str | None:
+    """Bambu presets carry ids like `GFA00`; generic ones end in 99 (`GFL99`) and say no brand."""
+    text = _text(tray_info_idx, 30) or ""
+    if _BAMBU_PRESET.fullmatch(text) and not text.endswith("99"):
+        return "Bambu"
+    return None
+
+
+def _requirement_from_json(raw: object) -> FilamentRequirement | None:
+    if not isinstance(raw, dict):
+        return None
+    return FilamentRequirement(
+        type=_text(raw.get("type"), 50) or "",
+        color=_text(raw.get("color"), 50) or "",
+        grams=_number(raw.get("used_grams")),
+        slot_id=_int_id(raw.get("slot_id")),
+        brand=_brand_from_tray(raw.get("tray_info_idx")),
+    )  # fmt: skip
+
+
+def _count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _spool_from_json(raw: object) -> Spool | None:
@@ -292,6 +351,22 @@ class BambuddyClient:
             raise self._fail("Unerwartete Antwort von Bambuddy (Archiv erwartet).")
         return item
 
+    def get_filament_requirements(self, archive_id: int) -> list[FilamentRequirement]:
+        """The filaments of the archive's 3MF; any failure gives an empty list (callers fall
+        back to the archive's own filament fields)."""
+        try:
+            reply = self._send("GET", f"/archives/{int(archive_id)}/filament-requirements")
+            if reply.status >= 300:
+                return []
+            data = json.loads(reply.body)
+        except (BambuddyError, ValueError):
+            return []
+        rows = data.get("filaments") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return []
+        found = [r for raw in rows if (r := _requirement_from_json(raw)) is not None]
+        return [r for r in found if r.type or r.grams]
+
     def spools_paused(self) -> str | None:
         """The failure message while spool requests are paused (after a transport/auth failure)."""
         paused = _SPOOLS_DOWN.get(self.base_url)
@@ -370,35 +445,59 @@ class BambuddyClient:
         return token
 
     def get_thumbnail(self, archive_id: int) -> tuple[bytes, str]:
-        """(image bytes, content type) of an archive's preview picture (png, jpeg or webp)."""
+        """(image bytes, content type) of an archive's preview picture (png, jpeg or webp).
+
+        Raises BambuddyError with a `reason` for the placeholder picture.
+        """
         paused = _THUMBNAIL_DOWN.get(self.base_url)
         if paused is not None and time.monotonic() < paused[0]:
-            raise BambuddyError(paused[1])
+            raise BambuddyError(paused[1], paused[2])
         try:
             return self._fetch_thumbnail(archive_id)
         except BambuddyError as exc:
+            if exc.reason is None:
+                exc.reason = REASON_DOWN if self.last_error is not None else REASON_OTHER
             if self.last_error is not None:  # transport or authentication problem
                 _THUMBNAIL_DOWN[self.base_url] = (
-                    time.monotonic() + THUMBNAIL_PAUSE_SECONDS, str(exc)
+                    time.monotonic() + THUMBNAIL_PAUSE_SECONDS, str(exc), exc.reason
                 )
             raise
 
+    def _forbidden(self) -> BambuddyError:
+        error = self._fail(
+            "Der API-Key darf die Vorschaubilder nicht lesen (Rechte in Bambuddy prüfen)."
+        )
+        error.reason = REASON_FORBIDDEN
+        return error
+
     def _fetch_thumbnail(self, archive_id: int) -> tuple[bytes, str]:
+        """First with the API key header alone; only a 401/403 falls back to a media token
+        (which Bambuddy hands out to signed-in users and may refuse to an API key)."""
         path = f"/archives/{int(archive_id)}/thumbnail"
-        reply = None
-        for renew in (False, True):  # a 401 means the token expired: renew once and retry
-            token = self._media_token(renew=renew)
-            reply = self._send(
-                "GET", path, params={"token": token} if token else None, max_bytes=MAX_IMAGE_BYTES
-            )
-            if reply.status != 401:
-                break
+        reply = self._send("GET", path, max_bytes=MAX_IMAGE_BYTES)
+        if reply.status in (401, 403):
+            try:
+                for renew in (False, True):  # a 401 means the token expired: renew once
+                    token = self._media_token(renew=renew)
+                    if token is None:
+                        break
+                    reply = self._send(
+                        "GET", path, params={"token": token}, max_bytes=MAX_IMAGE_BYTES
+                    )
+                    if reply.status != 401:
+                        break
+            except BambuddyError as exc:
+                if "abgelehnt" not in str(exc):  # transport or other trouble, not a refusal
+                    raise
+                raise self._forbidden() from None
+            if reply.status in (401, 403):
+                raise self._forbidden()
         if reply.status == 404:
-            raise self._fail("Bambuddy hat kein Vorschaubild dafür.", remember=False)
+            raise BambuddyError("Bambuddy hat kein Vorschaubild dafür.", REASON_NO_IMAGE)
         self._check(reply, remember=False)
         ctype = reply.content_type.split(";")[0].strip().lower()
         if ctype not in IMAGE_TYPES:
-            raise self._fail("Bambuddy hat kein Bild geliefert.", remember=False)
+            raise BambuddyError("Bambuddy hat kein Bild geliefert.", REASON_NO_IMAGE)
         return reply.body, ctype
 
 
