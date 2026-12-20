@@ -7,7 +7,7 @@
 <p class="hint">Dieses Archiv ist noch kein Produkt. Lege ein neues Produkt an oder ordne das Archiv
    einem vorhandenen Produkt zu.</p>
 
-<section class="card">
+<section class="card wide-form">
   <h2>Neues Produkt</h2>
   <form method="post" action="/bambuddy/import/{{ archive_id }}/neu" data-submit-once>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -15,16 +15,20 @@
     <input type="hidden" name="unit" value="Stück">
     <input type="hidden" name="rechnung" value="{{ invoice_ref }}">
     {% if errors.get("_hash") %}<p class="error" role="alert">{{ errors["_hash"] }}</p>{% endif %}
-    <div hx-post="/artikel/calc" hx-trigger="input changed delay:300ms, change delay:300ms"
+    <div class="print-part" hx-post="/artikel/calc" hx-trigger="input changed delay:300ms, change delay:300ms"
          hx-include="closest form" hx-target="#calc-result" hx-swap="outerHTML">
       {{ field("name", "Name", required=true) }}
+      <div class="field-grid">
       {{ field("print_minutes", "Druckzeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("labor_minutes", "Arbeitszeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("pieces_per_plate", "Stück pro Platte", inputmode="numeric", required=true) }}
+      </div>
       {% include "partials/filament_rows.html" %}
       <label class="check"><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
+      <div class="calc-panel">
       <h2>Kalkulation</h2>
       {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}
+      </div>
     </div>
     {% if invoice %}
     <label class="field"><span class="field-label">Menge auf der Rechnung</span>

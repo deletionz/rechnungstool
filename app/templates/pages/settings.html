@@ -3,10 +3,18 @@
 {% block title %}Einstellungen – Rechnungstool{% endblock %}
 {% block content %}
 {{ m.page_header("Einstellungen") }}
+<div class="settings-layout">
+<nav class="settings-nav" aria-label="Bereiche der Einstellungen">
+  <a href="#firma">Firma</a><a href="#bank">Bankverbindung</a><a href="#kalkulation">Kalkulation</a>
+  <a href="#versand">Versandarten</a><a href="#bambuddy">Bambuddy</a><a href="#datensicherung">Datensicherung</a>
+</nav>
+<div class="settings-sections">
 {% include "partials/settings_company.html" %}
 {% include "partials/settings_bank.html" %}
 {% include "partials/settings_calc.html" %}
 {% include "partials/settings_lists.html" %}
 {% include "partials/settings_bambuddy.html" %}
 {% include "partials/settings_backup.html" %}
+</div>
+</div>
 {% endblock %}

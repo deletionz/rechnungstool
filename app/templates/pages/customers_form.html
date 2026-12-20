@@ -5,7 +5,7 @@
 {% block title %}{{ heading }} – Rechnungstool{% endblock %}
 {% block content %}
 {{ m.page_header(heading) }}
-<section class="card form-card">
+<section class="card form-card wide-form cols">
   <form method="post" action="{{ '/kunden/' ~ customer.id if customer else '/kunden' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {{ field("company", "Firma (optional)") }}

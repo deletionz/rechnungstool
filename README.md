@@ -110,6 +110,14 @@ in Artikeln benutzt werden, lassen sich nicht löschen. Die Schwelle für „kna
      sofort darauf hin.
    - Leere Entwürfe (ohne Kunde und Positionen) werden einmalig beim Start entfernt.
 
+## Update auf Runde 3
+
+- **Datenbank:** Die Migration (0004) läuft beim Start automatisch, vorher wird wie bei Runde 2 eine Sicherung (`vor-update-*.sqlite3`) angelegt. Jeder bestehende Druckartikel bekommt eine Filamentzeile mit seinem bisherigen Filament und Gewicht; fertige Rechnungen bleiben unberührt.
+- **Mehrfarbdruck:** Ein Artikel kann mehrere Filament-Sorten mit je eigenem Gewicht haben („Weitere Farbe hinzufügen“). Die Materialkosten sind die Summe aus Gramm/1000 × Preis je kg jeder Sorte.
+- **Bambuddy-Import:** Die Filamente werden aus dem 3MF-Archiv gelesen. Eine Sorte wird nur vorgewählt, wenn genau eine Lagersorte zu Material, Farbe (und Hersteller, falls bekannt) passt – sonst steht dort „bitte wählen“.
+- **Vorschaubilder:** Zuerst wird der API-Key allein verwendet, nur bei 401/403 ein Media-Token. Fehlt das Bild, steht der Grund im Platzhalter (z. B. „Key darf Bilder nicht lesen“: dann dem Key in Bambuddy das Lesen von Archiven erlauben).
+- **Archivseite:** Archive sind nach Modell (gleicher Name) gruppiert; fehlgeschlagene und doppelte werden ausgeblendet, „Alle anzeigen“ zeigt alles.
+
 ## Passwort vergessen
 
 ```bash
