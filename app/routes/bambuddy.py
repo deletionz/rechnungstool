@@ -16,6 +16,7 @@ so leaving the flow halfway never leaves an empty draft behind.
 import logging
 import os
 from dataclasses import replace
+from decimal import Decimal
 import textwrap
 from pathlib import Path
 from typing import Annotated
@@ -566,6 +567,11 @@ def update_article_from_bambuddy(
     minutes = archive_minutes(archive)
     if archive.grams is None or minutes is None:
         raise HTTPException(status_code=422, detail="Bambuddy hat kein Gewicht oder keine Druckzeit")
+    rows = filament_rows(db, article)
+    old_total = sum((r.grams for r in rows), Decimal("0"))
+    for r in rows:  # keep the rows' sum equal to the weight: scale them to the new total
+        if r is not article:
+            r.grams = archive.grams * r.grams / old_total if old_total else archive.grams / len(rows)
     article.grams = archive.grams
     article.print_minutes = minutes
     db.commit()

@@ -9,7 +9,7 @@
       "color": "#FFFFFF",
       "used_grams": 30.0,
       "used_meters": 10.0,
-      "tray_info_idx": "GFA00",
+      "tray_info_idx": "",
       "used_in_plate": true
     },
     {
@@ -18,7 +18,7 @@
       "color": "#000000",
       "used_grams": 12.5,
       "used_meters": 4.1,
-      "tray_info_idx": "GFA00",
+      "tray_info_idx": "",
       "used_in_plate": true
     },
     {

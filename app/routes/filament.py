@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,7 @@ from app.clock import local_now
 from app.db import get_db
 from app.filament_sorts import low_sorts, sort_key, sync_sorts
 from app.filaments import refresh_sorts
-from app.models import Article, FilamentSort, User
+from app.models import Article, ArticleFilament, FilamentSort, User
 from app.numbers import format_decimal, parse_amount, parse_int, plain
 from app.settings_service import get_settings
 from app.search import clean_query, matches
@@ -71,8 +71,14 @@ def _articles_using(db: Session, row: FilamentSort) -> int:
     if row.source == "local" and _bambuddy_has(db, row.key):
         return 0
     return db.scalar(
-        select(func.count()).select_from(Article).where(
-            Article.filament_source == "sort", Article.filament_ref == row.key
+        select(func.count(func.distinct(Article.id)))
+        .select_from(Article)
+        .outerjoin(ArticleFilament, ArticleFilament.article_id == Article.id)
+        .where(
+            or_(
+                (ArticleFilament.filament_source == "sort") & (ArticleFilament.filament_ref == row.key),
+                (Article.filament_source == "sort") & (Article.filament_ref == row.key),
+            )
         )
     )
 
@@ -267,11 +273,12 @@ def sort_update(
     if parsed["key"] != old_key and not _bambuddy_has(db, old_key):
         # articles pointing at the old key follow the sort (a Bambuddy sort with the old key
         # would keep serving them, so they stay)
-        db.execute(
-            update(Article)
-            .where(Article.filament_source == "sort", Article.filament_ref == old_key)
-            .values(filament_ref=parsed["key"])
-        )
+        for model in (Article, ArticleFilament):
+            db.execute(
+                update(model)
+                .where(model.filament_source == "sort", model.filament_ref == old_key)
+                .values(filament_ref=parsed["key"])
+            )
     for field, value in parsed.items():
         setattr(row, field, value)
     try:
