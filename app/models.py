@@ -196,6 +196,26 @@ class Article(Base):
         return self.filament_source != "sort" or not self.filament_ref
 
 
+class ArticleFilament(Base):
+    """One filament sort of a print article with its own weight (multi-color prints).
+
+    The article's `grams` is the sum of its rows and `filament_*` mirrors the first row.
+    Articles without rows (legacy data written before migration 0004) price from those columns.
+    """
+
+    __tablename__ = "article_filaments"
+    __table_args__ = (Index("ix_article_filaments_article_id", "article_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(default=0)
+    grams: Mapped[Decimal] = mapped_column(DecimalText)
+    filament_source: Mapped[str | None]
+    filament_ref: Mapped[str | None]
+    filament_name: Mapped[str | None]
+    filament_price_per_kg: Mapped[Decimal | None] = mapped_column(DecimalText)  # fallback
+
+
 class ArticleAccessory(Base):
     __tablename__ = "article_accessories"
 

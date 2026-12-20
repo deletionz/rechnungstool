@@ -128,17 +128,28 @@ def _opt(material, color, price="20", rgba=None) -> FilamentOption:
                           material=material, color=color, rgba=rgba)  # fmt: skip
 
 
-def test_match_filament_material_and_color():
+def test_match_filament_only_when_exactly_one_sort_matches():
     opts = [_opt("PETG", "Grau"), _opt("PLA", "Weiß", rgba="FFFFFFFF"), _opt("PLA", "Schwarz"),
             _opt("TPU", "Rot", price=None)]  # fmt: skip
-    assert match_filament(opts, "pla", "weiß").color == "Weiß"  # casefold, equal color
+    assert match_filament(opts, "pla", "weiß").color == "Weiß"  # casefold, equal color name
     assert match_filament(opts, "PLA", "#FFFFFF").color == "Weiß"  # hex against the sort's rgba
-    assert match_filament(opts, "PLA", "#123456") is None  # material not unique, no color hit
-    assert match_filament(opts, "petg", "#202020").material == "PETG"  # material unique
+    assert match_filament(opts, "PLA", "#FAFAFA").color == "Weiß"  # near
+    assert match_filament(opts, "PLA", "#123456") is None  # no color hit
+    assert match_filament(opts, "petg", "#202020") is None  # only sort of the material: no guess
     assert match_filament(opts, "TPU", "Rot") is None  # no price: never preselected
     assert match_filament(opts, "ABS", None) is None
     assert match_filament(opts, None, None) is None
-    assert match_filament([_opt("PLA+ Silk", "Gold")], "pla", None).material == "PLA+ Silk"  # contains
+    assert match_filament(opts, "PLA", None) is None  # no color given
+
+
+def test_match_filament_ambiguous_or_foreign_brand_is_not_preselected():
+    a = FilamentOption("sort", "a", "Bambu PLA Rot", D("20"), material="PLA", color="Rot",
+                       rgba="FF0000FF", brand="Bambu")  # fmt: skip
+    b = FilamentOption("sort", "b", "Polymaker PLA Rot", D("20"), material="PLA", color="Rot",
+                       rgba="FF0000FF", brand="Polymaker")  # fmt: skip
+    assert match_filament([a, b], "PLA", "#FF0000") is None  # two candidates
+    assert match_filament([a, b], "PLA", "#FF0000", brand="Bambu") is a  # brand disambiguates
+    assert match_filament([b], "PLA", "#FF0000", brand="Bambu") is None  # brand not in stock
 
 
 def _spool_client(mock, price=31.5):
@@ -185,13 +196,11 @@ def test_refresh_sorts_does_not_sync_while_the_session_holds_the_write_lock(clie
         db.rollback()
 
 
-def test_match_filament_prefers_exact_color_name_over_earlier_hex_match():
-    """Two passes: an exact color-name hit anywhere beats a hex/rgba hit on an earlier option."""
+def test_match_filament_two_color_hits_are_ambiguous():
     hex_first = _opt("PLA", "Grau", rgba="FFFFFFFF")  # rgba equals the wanted hex
     named = _opt("PLA", "#ffffff")
-    assert match_filament([hex_first, named], "PLA", "#FFFFFF") is named
-    assert match_filament([named, hex_first], "PLA", "#FFFFFF") is named
-    assert match_filament([hex_first], "PLA", "#FFFFFF") is hex_first  # hex still works alone
+    assert match_filament([hex_first, named], "PLA", "#FFFFFF") is None
+    assert match_filament([hex_first], "PLA", "#FFFFFF") is hex_first  # alone it works
 
 
 def _render_select(filaments, selected):

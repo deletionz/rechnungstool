@@ -165,7 +165,7 @@ def test_thumbnail_proxy_and_disk_cache(configured, mock, config):
     assert (config.data_dir / "cache" / "thumbnails" / "101").read_bytes() == PNG
     again = configured.get("/bambuddy/vorschau/101")
     assert again.content == PNG and again.headers["content-type"] == "image/png"
-    assert thumb.call_count == 1 and token.call_count == 1  # second hit served from disk
+    assert thumb.call_count == 1 and token.call_count == 0  # key alone suffices; 2nd hit from disk
 
 
 def test_thumbnail_non_image_gives_502_placeholder(configured, mock, config):
@@ -180,8 +180,17 @@ def test_thumbnail_non_image_gives_502_placeholder(configured, mock, config):
 
 
 def test_thumbnail_bambuddy_down_gives_502(configured, mock):
-    mock.post("/api/v1/auth/media-token").mock(side_effect=httpx.ConnectError("down"))
-    assert configured.get("/bambuddy/vorschau/101").status_code == 502
+    mock.get("/api/v1/archives/101/thumbnail").mock(side_effect=httpx.ConnectError("down"))
+    r = configured.get("/bambuddy/vorschau/101")
+    assert r.status_code == 502 and "Bambuddy nicht erreichbar" in r.text
+
+
+def test_thumbnail_forbidden_placeholder_names_reason(configured, mock):
+    mock.post("/api/v1/auth/media-token").respond(401)
+    mock.get("/api/v1/archives/101/thumbnail").respond(403)
+    r = configured.get("/bambuddy/vorschau/101")
+    assert r.status_code == 502 and "Vorschau nicht verfügbar" in r.text
+    assert "Key darf Bilder nicht lesen" in r.text
 
 
 def test_thumbnail_without_config_is_404(auth_client):
@@ -756,7 +765,7 @@ def test_decoding_error_gives_message_not_500(configured, mock, make_draft):
     mock.get("/api/v1/archives/").mock(side_effect=broken)
     r = configured.get(f"/bambuddy/archive?rechnung={iid}")
     assert r.status_code == 200 and "konnte nicht gelesen werden" in r.text
-    mock.post("/api/v1/auth/media-token").mock(side_effect=broken)
+    mock.get("/api/v1/archives/101/thumbnail").mock(side_effect=broken)
     assert configured.get("/bambuddy/vorschau/101").status_code == 502
     mock.get("/api/v1/archives/").mock(side_effect=broken)
     r = configured.post("/einstellungen/bambuddy/test", data={"bambuddy_url": BASE, "bambuddy_api_key": ""})

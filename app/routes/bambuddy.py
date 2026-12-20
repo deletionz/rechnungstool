@@ -15,6 +15,7 @@ so leaving the flow halfway never leaves an empty draft behind.
 
 import logging
 import os
+import textwrap
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlencode
@@ -22,6 +23,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi import Path as PathParam
 from fastapi.responses import RedirectResponse, Response
+from markupsafe import escape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -53,11 +55,6 @@ PAGE_SIZE = 24
 NEW = "neu"  # `rechnung` value of the unsaved "Neue Rechnung" page
 MAX_OFFSET = 100_000
 
-PLACEHOLDER_SVG = (
-    b'<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">'
-    b'<rect width="96" height="96" fill="#e5e7eb"/>'
-    b'<path d="M22 70l17-22 12 15 9-11 14 18z" fill="#9ca3af"/></svg>'
-)
 PLACEHOLDER_HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
@@ -224,9 +221,24 @@ def archive_page(
 # ---- thumbnails ---------------------------------------------------------------------------
 
 
-def _placeholder(status_code: int) -> Response:
+def _placeholder(status_code: int, reason: str | None = None) -> Response:
+    """Grey picture; with a reason it says "Vorschau nicht verfügbar: <reason>" (wrapped)."""
+    text = ""
+    if reason:
+        lines = ["Vorschau nicht verfügbar:", *textwrap.wrap(reason, 28)]
+        text = "".join(
+            f'<text x="80" y="{22 + 14 * i}" font-size="10" text-anchor="middle" '
+            f'font-family="sans-serif" fill="#374151">{escape(line)}</text>'
+            for i, line in enumerate(lines[:6])
+        )
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120">'
+        f'<rect width="160" height="120" fill="#e5e7eb"/>'
+        + (text or '<path d="M52 62l17-22 12 15 9-11 14 18z" fill="#9ca3af"/>')
+        + "</svg>"
+    )
     return Response(
-        PLACEHOLDER_SVG, status_code=status_code, media_type="image/svg+xml",
+        svg.encode(), status_code=status_code, media_type="image/svg+xml",
         headers=PLACEHOLDER_HEADERS,
     )  # fmt: skip
 
@@ -269,8 +281,8 @@ def thumbnail(
             return _placeholder(404)
         try:
             data, ctype = client.get_thumbnail(archive_id)
-        except BambuddyError:
-            return _placeholder(502)
+        except BambuddyError as exc:
+            return _placeholder(502, exc.reason)
         _write_cache(directory, archive_id, data, ctype)
     else:
         data, ctype = cached

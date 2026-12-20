@@ -41,6 +41,7 @@ class PrintJob:
     labor_minutes: Decimal
     pieces_per_plate: int
     accessory_cost_per_piece: Decimal
+    material_cost: Decimal | None = None  # sum over several filament sorts; None = grams x price
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,11 @@ def calculate(
     print_hours = job.print_minutes / _SIXTY
     labor_hours = job.labor_minutes / _SIXTY
 
-    material = job.grams * params.filament_price_per_kg / _THOUSAND
+    material = (
+        job.material_cost
+        if job.material_cost is not None
+        else job.grams * params.filament_price_per_kg / _THOUSAND
+    )
     machine = (
         print_hours * params.machine_cost / params.depreciation_years / params.hours_per_year
     )

@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.clock import local_now
 from app.db import holds_write_lock
 from app.filament_sorts import ensure_fresh_sorts, find_sort, selectable_sorts
-from app.models import Accessory, Article, ArticleAccessory, FilamentSort
+from app.models import Accessory, Article, ArticleAccessory, ArticleFilament, FilamentSort
 from app.pricing import CalcParams, PriceResult, PrintJob, RoundingMode, calculate
 from app.settings_service import calc_params_from_settings, get_settings
 
@@ -59,6 +59,7 @@ class FilamentOption:
     material: str = ""
     color: str = ""
     rgba: str | None = None
+    brand: str = ""
 
     @property
     def value(self) -> str:
@@ -87,7 +88,7 @@ def option_for(row: FilamentSort) -> FilamentOption:
         source="sort", ref=row.key, name=sort_name(row) or row.key, price_per_kg=row.price_per_kg,
         note=", ".join(notes) or None,
         group=GROUP_BAMBUDDY if row.source == "bambuddy" else GROUP_LOCAL,
-        material=row.material or "", color=row.color or "", rgba=row.rgba,
+        material=row.material or "", color=row.color or "", rgba=row.rgba, brand=row.brand or "",
     )  # fmt: skip
 
 
@@ -140,27 +141,47 @@ def _hex(value: str | None) -> str | None:
     return m.group(1) if m else None
 
 
+COLOR_NEAR = 30  # RGB distance up to which two hex colors count as the same color
+
+
+def _rgb(value: str | None) -> tuple[int, int, int] | None:
+    h = _hex(value)
+    return None if h is None else (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def _same_color(option: FilamentOption, color: str) -> bool:
+    if not color:
+        return False
+    if option.color.strip().casefold() == color:
+        return True
+    wanted = _rgb(color)
+    if wanted is None:
+        return False
+    for other in (_rgb(option.rgba), _rgb(option.color)):
+        if other is not None and sum((a - b) ** 2 for a, b in zip(wanted, other)) <= COLOR_NEAR**2:
+            return True
+    return False
+
+
 def match_filament(
-    options: list[FilamentOption], filament_type: str | None, filament_color: str | None
+    options: list[FilamentOption],
+    filament_type: str | None,
+    filament_color: str | None,
+    brand: str | None = None,
 ) -> FilamentOption | None:
-    """Preselection for a Bambuddy archive: a priced sort whose material contains the archive's
-    material (casefold) and whose color equals the archive's color (casefold; a hex color also
-    against the sort's rgba); else the only sort of that material; else None."""
+    """Preselection for a filament of an archive: ONLY when exactly one priced sort matches the
+    material (casefold contains), the color (name equal, or hex equal/near the sort's rgba) and,
+    if the data names a brand, the brand. Anything else gives None (the user chooses)."""
     wanted = (filament_type or "").strip().casefold()
-    if not wanted:
-        return None
-    same = [o for o in options if o.selectable and wanted in o.material.casefold()]
     color = (filament_color or "").strip().casefold()
-    if color:
-        for option in same:  # pass 1: exact color name, across all options
-            if option.color.strip().casefold() == color:
-                return option
-        hex_color = _hex(color)
-        if hex_color is not None:  # pass 2: hex against rgba / a hex color name
-            for option in same:
-                if hex_color in (_hex(option.rgba), _hex(option.color)):
-                    return option
-    return same[0] if len(same) == 1 else None
+    if not wanted or not color:
+        return None
+    found = [
+        o for o in options
+        if o.selectable and wanted in o.material.casefold() and _same_color(o, color)
+        and (not brand or brand.casefold() in f"{o.brand} {o.name}".casefold())
+    ]  # fmt: skip
+    return found[0] if len(found) == 1 else None
 
 
 def _store_fallback(article: Article, name: str, price: Decimal) -> None:
@@ -202,6 +223,20 @@ def resolve_filament_price(db: Session, article: Article, client: "BambuddyClien
     return article.filament_price_per_kg
 
 
+def filament_rows(db: Session, article: Article) -> list:
+    """The filament rows of a saved article (by position); legacy articles without rows give
+    the article itself (it has the same attributes)."""
+    rows = []
+    if article.id is not None:
+        rows = list(db.scalars(
+            select(ArticleFilament).where(ArticleFilament.article_id == article.id)
+            .order_by(ArticleFilament.position, ArticleFilament.id)
+        ))
+    if rows:
+        return rows
+    return [article]  # same attribute names: grams, filament_*
+
+
 def accessory_cost_for(db: Session, bom: dict[int, int]) -> Decimal:
     """Cost per piece of a bill of materials {accessory_id: qty_per_piece} at current prices."""
     total = Decimal("0")
@@ -231,6 +266,7 @@ def calc_for_values(
     pieces_per_plate: int,
     filament_price_per_kg: Decimal,
     accessory_cost: Decimal,
+    material_cost: Decimal | None = None,
     wear: Decimal | None = None,
     profit: Decimal | None = None,
     discount: Decimal | None = None,
@@ -246,7 +282,7 @@ def calc_for_values(
     params = calc_params_from_settings(settings, filament_price_per_kg)
     overrides = {"wear": wear, "profit": profit, "discount": discount, "consumables": consumables}
     params = replace(params, **{k: v for k, v in overrides.items() if v is not None})
-    job = PrintJob(grams, print_minutes, labor_minutes, pieces_per_plate, accessory_cost)
+    job = PrintJob(grams, print_minutes, labor_minutes, pieces_per_plate, accessory_cost, material_cost)
     result = calculate(
         job, params, RoundingMode(settings.rounding_mode),
         rounding_enabled=rounding_enabled, manual_price=manual_price,
@@ -267,6 +303,7 @@ def article_price(
     *,
     bom: dict[int, int] | None = None,
     overrides: dict[str, Decimal | bool | None] | None = None,
+    filaments: list | None = None,
 ) -> PriceResult:
     """Price of a print article (single resolution path, also used by the live calculation).
 
@@ -275,7 +312,9 @@ def article_price(
     wear, profit, discount, consumables, manual_price, rounding_enabled) layer on top of the
     article's own overrides; a None value means "inherit from the article".
     """
-    return article_calc(db, article, client, quantity, bom=bom, overrides=overrides)[1]
+    return article_calc(
+        db, article, client, quantity, bom=bom, overrides=overrides, filaments=filaments
+    )[1]
 
 
 def article_calc(
@@ -286,18 +325,25 @@ def article_calc(
     *,
     bom: dict[int, int] | None = None,
     overrides: dict[str, Decimal | bool | None] | None = None,
+    filaments: list | None = None,
 ) -> tuple[CalcParams, PriceResult]:
-    """`article_price` plus the effective calculation parameters."""
+    """`article_price` plus the effective calculation parameters. `filaments` = unsaved rows
+    (form values); else the article's own rows. Material cost = sum of grams/1000 x price."""
     if article.kind != "print":
         raise ValueError("Nur Druckprodukte werden kalkuliert")
     ov = {k: v for k, v in (overrides or {}).items() if v is not None}
+    rows = filaments if filaments is not None else filament_rows(db, article)
+    prices = [resolve_filament_price(db, r, client) for r in rows]
+    material = sum((r.grams * p / 1000 for r, p in zip(rows, prices)), Decimal("0"))
+    grams = sum((r.grams for r in rows), Decimal("0"))
     return calc_for_values(
         db,
-        grams=article.grams or Decimal("0"),
+        grams=grams,
+        material_cost=material,
         print_minutes=Decimal(article.print_minutes or 0),
         labor_minutes=Decimal(article.labor_minutes or 0),
         pieces_per_plate=article.pieces_per_plate or 1,
-        filament_price_per_kg=resolve_filament_price(db, article, client),
+        filament_price_per_kg=prices[0],
         accessory_cost=(
             accessory_cost_per_piece(db, article.id) if bom is None else accessory_cost_for(db, bom)
         ),

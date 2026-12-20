@@ -121,11 +121,41 @@ def test_failure_is_remembered_for_the_lifetime_of_the_client(mock):
     assert client.last_error is not None
 
 
-def test_thumbnail_uses_media_token(mock):
+def _needs_token(request):
+    if request.url.params.get("token") == "tok-1":
+        return httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
+    return httpx.Response(401)
+
+
+def test_thumbnail_api_key_alone_is_tried_first(mock):
     token_route = mock.post("/api/v1/auth/media-token").respond(json={"token": "tok-1"})
     thumb = mock.get("/api/v1/archives/101/thumbnail").respond(
         content=PNG, headers={"content-type": "image/png"}
     )
+    data, _ = make_client().get_thumbnail(101)
+    assert data == PNG and token_route.call_count == 0
+    assert thumb.calls.last.request.headers["X-API-Key"] == KEY
+    assert "token" not in thumb.calls.last.request.url.params
+
+
+def test_thumbnail_forbidden_everywhere_gives_reason(mock):
+    mock.post("/api/v1/auth/media-token").respond(401)
+    mock.get("/api/v1/archives/101/thumbnail").respond(403)
+    with pytest.raises(BambuddyError) as exc:
+        make_client().get_thumbnail(101)
+    assert exc.value.reason == "Key darf Bilder nicht lesen"
+
+
+def test_thumbnail_down_gives_reason(mock):
+    mock.get("/api/v1/archives/101/thumbnail").mock(side_effect=httpx.ConnectError("x"))
+    with pytest.raises(BambuddyError) as exc:
+        make_client().get_thumbnail(101)
+    assert exc.value.reason == "Bambuddy nicht erreichbar"
+
+
+def test_thumbnail_uses_media_token(mock):
+    token_route = mock.post("/api/v1/auth/media-token").respond(json={"token": "tok-1"})
+    thumb = mock.get("/api/v1/archives/101/thumbnail").mock(side_effect=_needs_token)
     client = make_client()
     data, ctype = client.get_thumbnail(101)
     assert data == PNG and ctype == "image/png"
@@ -162,6 +192,7 @@ def test_thumbnail_rejects_non_image(mock):
 
 def test_media_token_with_unknown_shape_raises(mock):
     mock.post("/api/v1/auth/media-token").respond(json={"unbekannt": 1})
+    mock.get("/api/v1/archives/101/thumbnail").respond(401)
     with pytest.raises(BambuddyError, match="Token"):
         make_client().get_thumbnail(101)
 
