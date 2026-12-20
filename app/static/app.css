@@ -951,3 +951,6 @@ input:disabled, select:disabled { opacity: .6; cursor: not-allowed; }
 .variant-list li { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; justify-content: space-between; }
 .variant-list form { display: flex; gap: .4rem; align-items: flex-end; }
 .tile-note { margin: 1rem 0; }
+
+/* very wide screens: use more of the width */
+@media (min-width: 1600px) { .content { max-width: 1500px; } }
