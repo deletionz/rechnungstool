@@ -1,0 +1,18 @@
+{
+  "archive_id": 101,
+  "filename": "vase_v2.gcode.3mf",
+  "plate_id": null,
+  "filaments": [
+    {
+      "slot_id": 1,
+      "type": "PLA",
+      "color": "#FFFFFF",
+      "used_grams": 42.5,
+      "used_meters": 14.2,
+      "tray_info_idx": "GFA00",
+      "used_in_plate": true
+    }
+  ],
+  "mixed_filaments": [],
+  "variable_layer_height": false
+}

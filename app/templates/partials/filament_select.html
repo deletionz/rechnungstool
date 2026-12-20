@@ -1,7 +1,7 @@
 {#- Filament-Sorte: grouped select (Gespeichert / Bambuddy / Lokal). Needs filaments,
     selected_filament, errors, filament_note, format_eur; optional article (reassign hint). -#}
 <label class="field"><span class="field-label">Filament-Sorte</span>
-  <select name="filament"{% if errors.get("filament") %} aria-invalid="true" aria-describedby="f-filament-error"{% endif %}>
+  <select name="filament" required{% if errors.get("filament") and not row_index %} aria-invalid="true" aria-describedby="f-filament-error"{% endif %}>
     {% if not filaments %}<option value="">Keine Filament-Sorte vorhanden</option>
     {% elif not (filaments | selectattr("value", "equalto", selected_filament) | list) %}<option value="" selected>– bitte wählen –</option>{% endif %}
     {% for group in ("Gespeichert", "Bambuddy", "Lokal") %}
@@ -16,8 +16,8 @@
     {% endif %}
     {% endfor %}
   </select>
-  {% if errors.get("filament") %}<span class="error" id="f-filament-error" role="alert">{{ errors["filament"] }}</span>{% endif %}
+  {% if errors.get("filament") and not row_index %}<span class="error" id="f-filament-error" role="alert">{{ errors["filament"] }}</span>{% endif %}
 </label>
-{% if article is defined and article and article.needs_filament_reassign %}<p class="hint" role="status">Filament neu zuordnen: Dieser Artikel rechnet mit dem gespeicherten Preis{% if article.filament_price_per_kg is not none %} ({{ format_eur(article.filament_price_per_kg) }}/kg){% endif %}. Bitte eine Filament-Sorte wählen.</p>{% endif %}
-{% if not filaments %}<p class="hint"><a href="/filament">Filament-Sorte unter Filament anlegen</a> oder Bambuddy verbinden</p>{% endif %}
-{% if filament_note %}<p class="hint" role="status">{{ filament_note }}</p>{% endif %}
+{% if not row_index and article is defined and article and article.needs_filament_reassign %}<p class="hint" role="status">Filament neu zuordnen: Dieser Artikel rechnet mit dem gespeicherten Preis{% if article.filament_price_per_kg is not none %} ({{ format_eur(article.filament_price_per_kg) }}/kg){% endif %}. Bitte eine Filament-Sorte wählen.</p>{% endif %}
+{% if not filaments and not row_index %}<p class="hint"><a href="/filament">Filament-Sorte unter Filament anlegen</a> oder Bambuddy verbinden</p>{% endif %}
+{% if filament_note and not row_index %}<p class="hint" role="status">{{ filament_note }}</p>{% endif %}

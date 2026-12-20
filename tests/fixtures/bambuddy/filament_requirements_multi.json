@@ -1,0 +1,36 @@
+{
+  "archive_id": 104,
+  "filename": "bunt.gcode.3mf",
+  "plate_id": null,
+  "filaments": [
+    {
+      "slot_id": 1,
+      "type": "PLA",
+      "color": "#FFFFFF",
+      "used_grams": 30.0,
+      "used_meters": 10.0,
+      "tray_info_idx": "GFA00",
+      "used_in_plate": true
+    },
+    {
+      "slot_id": 2,
+      "type": "PLA",
+      "color": "#000000",
+      "used_grams": 12.5,
+      "used_meters": 4.1,
+      "tray_info_idx": "GFA00",
+      "used_in_plate": true
+    },
+    {
+      "slot_id": 4,
+      "type": "PETG",
+      "color": "#FF0000",
+      "used_grams": 5.0,
+      "used_meters": 1.7,
+      "tray_info_idx": "P1234ab",
+      "used_in_plate": true
+    }
+  ],
+  "mixed_filaments": [],
+  "variable_layer_height": false
+}

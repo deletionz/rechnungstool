@@ -1,0 +1,10 @@
+{#- Repeatable filament rows (several colors per print). Needs fil_rows, errors, format_eur. -#}
+<fieldset class="fil-block">
+  <legend>Filament</legend>
+  <div id="fil-rows">
+    {% for row in fil_rows %}{% set row_index = loop.index0 %}{% include "partials/filament_row.html" %}{% endfor %}
+  </div>
+  {% if errors.get("grams") %}<p class="error" role="alert">{{ errors["grams"] }}</p>{% endif %}
+  <button type="button" class="secondary" hx-get="/artikel/filament/zeile" hx-target="#fil-rows"
+          hx-swap="beforeend" hx-include="unset" hx-trigger="click">Weitere Farbe hinzufügen</button>
+</fieldset>

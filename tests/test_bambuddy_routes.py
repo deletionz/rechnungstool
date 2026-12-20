@@ -481,6 +481,7 @@ def test_legacy_catalog_article_uses_fallback_and_shows_reassign_hint(configured
 def _mock_archives(mock, over=None):
     """Single-archive endpoint for the fixture archives; `over` = {id: {field: value}}."""
     for item in fixture("archives.json"):
+        mock.get(f"/api/v1/archives/{item['id']}/filament-requirements").respond(404)  # fallback
         mock.get(f"/api/v1/archives/{item['id']}").respond(
             json={**item, **(over or {}).get(item["id"], {})}
         )
@@ -621,15 +622,21 @@ def test_import_preselects_sort_by_material_and_color(configured, mock, spools, 
     assert "hash-vase-0001" not in r.text  # the hash is never put into the page
 
 
-def test_import_preselects_unique_material_else_nothing(configured, mock, spools, make_draft):
+def test_import_does_not_guess_by_material_alone(configured, mock, spools, make_draft):
     _mock_archives(mock, {101: {"filament_color": "#123456"}})  # PLA twice, no color hit
     _local_sort()
     iid = make_draft()
-    petg = configured.get(f"/bambuddy/import/102?rechnung={iid}").text  # PETG #202020: unique
-    assert f'value="{_val(PETG_KEY)}" selected' in petg
-    r = configured.get(f"/bambuddy/import/101?rechnung={iid}")
-    select_html = r.text.split('name="filament"')[1].split("</select>")[0]
-    assert select_html.count(" selected") == 1 and '<option value="" selected>' in select_html
+    for archive_id in (101, 102):  # 102: PETG #202020, the only PETG is Grau: still no guess
+        page = configured.get(f"/bambuddy/import/{archive_id}?rechnung={iid}").text
+        select_html = page.split('name="filament"')[1].split("</select>")[0]
+        assert " selected" in select_html and select_html.count(" selected") == 1
+        assert '<option value="" selected>' in select_html and "required" in page
+        assert "nicht eindeutig erkannt" in page and "bitte wählen" in page
+    r = configured.post(
+        "/bambuddy/import/102/neu",
+        data=_new_form(iid, filament="", name="X"),  # server rejects a missing choice
+    )
+    assert r.status_code == 422
 
 
 def test_import_form_without_any_filament_does_not_crash(configured, mock, make_draft):

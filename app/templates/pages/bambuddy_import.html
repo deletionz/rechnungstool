@@ -18,11 +18,10 @@
     <div hx-post="/artikel/calc" hx-trigger="input changed delay:300ms, change delay:300ms"
          hx-include="closest form" hx-target="#calc-result" hx-swap="outerHTML">
       {{ field("name", "Name", required=true) }}
-      {{ field("grams", "Gewicht je Platte", inputmode="decimal", suffix="g") }}
       {{ field("print_minutes", "Druckzeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("labor_minutes", "Arbeitszeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("pieces_per_plate", "Stück pro Platte", inputmode="numeric", required=true) }}
-      {% include "partials/filament_select.html" %}
+      {% include "partials/filament_rows.html" %}
       <label class="check"><input type="checkbox" name="rounding_enabled" value="1" {% if rounding_enabled %}checked{% endif %}> Preis runden</label>
       <h2>Kalkulation</h2>
       {% with errors=calc.get("errors"), info=calc.get("info"), result=calc.get("result"), profit_eur=calc.get("profit_eur") %}{% include "partials/calc_result.html" %}{% endwith %}

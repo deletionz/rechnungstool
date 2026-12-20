@@ -16,12 +16,13 @@ from app.filaments import (
     NoFilamentPrice,
     article_price,
     commit_fallbacks,
+    filament_rows,
     list_filaments,
     pricing_note,
     refresh_sorts,
     sort_name,
 )
-from app.models import Accessory, Article, ArticleAccessory, User
+from app.models import Accessory, Article, ArticleAccessory, ArticleFilament, User
 from app.numbers import (
     UNITS,
     format_decimal,
@@ -57,13 +58,23 @@ STR_FIELDS = (
 
 def article_form(
     kind: str = Form("print"), name: str = Form(""), unit: str = Form("Stück"),
-    fixed_price: str = Form(""), grams: str = Form(""), print_minutes: str = Form(""),
-    labor_minutes: str = Form(""), pieces_per_plate: str = Form(""), filament: str = Form(""),
+    fixed_price: str = Form(""), grams: list[str] = Form([]), print_minutes: str = Form(""),
+    labor_minutes: str = Form(""), pieces_per_plate: str = Form(""), filament: list[str] = Form([]),
     wear: str = Form(""), profit: str = Form(""), discount: str = Form(""),
     consumables: str = Form(""), manual_price: str = Form(""), rounding_enabled: str = Form(""),
     acc_id: list[str] = Form([]), acc_qty: list[str] = Form([]),
 ) -> dict:  # fmt: skip
-    raw = {k: v.strip() for k, v in locals().items() if k in STR_FIELDS}
+    raw = {
+        k: v.strip() for k, v in locals().items()
+        if k in STR_FIELDS and k not in ("grams", "filament")
+    }
+    # one row per filament (several for multi-color); `grams`/`filament` mirror the first row
+    pairs = [
+        ((filament[i] if i < len(filament) else "").strip(), (grams[i] if i < len(grams) else "").strip())
+        for i in range(max(len(filament), len(grams), 1))
+    ]
+    raw["fil_rows"] = [p for i, p in enumerate(pairs) if i == 0 or p != ("", "")]
+    raw["filament"], raw["grams"] = raw["fil_rows"][0]
     raw["rounding_enabled"] = bool(rounding_enabled)
     raw["bom"] = [
         (a.strip(), (acc_qty[i] if i < len(acc_qty) else "").strip()) for i, a in enumerate(acc_id)
@@ -97,9 +108,6 @@ def _parse(
         return parsed, errors
 
     msg = "Bitte eine Zahl (0 oder größer) angeben."
-    parsed["grams"] = _dec(raw["grams"], errors, "grams", msg)
-    if parsed["grams"] is None and "grams" not in errors:
-        errors["grams"] = "Bitte das Gewicht angeben."
     for key, label in (("print_minutes", "Druckzeit"), ("labor_minutes", "Arbeitszeit")):
         value = _int(raw[key] or "0")
         if value is None:
@@ -119,11 +127,26 @@ def _parse(
     parsed["manual_price"] = parse_money(raw["manual_price"], errors, "manual_price", msg)
     parsed["rounding_enabled"] = raw["rounding_enabled"]
 
-    source, ref, fname, price, error = _parse_filament(db, raw["filament"], article, client)
-    if error is not None:
-        errors["filament"] = error
+    stored = filament_rows(db, article) if article is not None and article.id else []
+    rows = []
+    for sel, grams_raw in raw["fil_rows"]:
+        grams = _dec(grams_raw, errors, "grams", msg)
+        if grams is None and "grams" not in errors:
+            errors["grams"] = "Bitte das Gewicht angeben."
+        source, ref, fname, price, error = _parse_filament(db, sel, stored, client)
+        if error is not None:
+            errors["filament"] = error
+        rows.append(ArticleFilament(
+            grams=grams if grams is not None else Decimal("0"), filament_source=source,
+            filament_ref=ref, filament_name=fname, filament_price_per_kg=price,
+            position=len(rows),
+        ))  # fmt: skip
+    first = rows[0]
+    parsed["filaments"] = rows
+    parsed["grams"] = sum((r.grams for r in rows), Decimal("0")) if "grams" not in errors else None
     parsed.update(
-        filament_source=source, filament_ref=ref, filament_name=fname, filament_price_per_kg=price
+        filament_source=first.filament_source, filament_ref=first.filament_ref,
+        filament_name=first.filament_name, filament_price_per_kg=first.filament_price_per_kg,
     )
     # Bill of materials
     bom: dict[int, int] = {}
@@ -143,22 +166,21 @@ def _parse(
 
 
 def _parse_filament(
-    db: Session, sel: str, article: Article | None, client: BambuddyClient | None
+    db: Session, sel: str, stored: list, client: BambuddyClient | None
 ) -> tuple[str | None, str | None, str | None, Decimal | None, str | None]:
     """Form value "sort:<key>" -> (source, ref, name, fallback price, error).
 
-    The sort must exist and have a price. An unchanged selection of an existing article (also a
+    The sort must exist and have a price. An unchanged selection of an existing article row (also a
     v1 "bambuddy:<id>"/"local:<id>" reference, or a sort that vanished or lost its price) keeps
     the article's stored fallback name/price, so saving other fields never fails on it.
     """
-    unchanged = (
-        article is not None
-        and article.filament_source is not None
-        and article.filament_price_per_kg is not None
-        and sel == f"{article.filament_source}:{article.filament_ref or ''}"
-    )
-    kept = (article.filament_source, article.filament_ref, article.filament_name,
-            article.filament_price_per_kg, None) if unchanged else None  # fmt: skip
+    same = next((
+        r for r in stored
+        if r.filament_source is not None and r.filament_price_per_kg is not None
+        and sel == f"{r.filament_source}:{r.filament_ref or ''}"
+    ), None)  # fmt: skip
+    kept = (same.filament_source, same.filament_ref, same.filament_name,
+            same.filament_price_per_kg, None) if same is not None else None  # fmt: skip
     if not sel:
         if not selectable_sorts(db):
             return None, None, None, None, MSG_NO_FILAMENT
@@ -194,7 +216,9 @@ def _calc_context(
     transient = Article()  # never added to the session
     _apply(transient, parsed)
     try:
-        result = article_price(db, transient, client, bom=parsed["bom"])
+        result = article_price(
+            db, transient, client, bom=parsed["bom"], filaments=parsed["filaments"]
+        )
     except NoFilamentPrice as exc:
         return {"errors": [str(exc)]}
     return {"result": result, "profit_eur": profit_eur(result, 1)}
@@ -212,10 +236,15 @@ def _raw_from_article(db: Session, a: Article) -> dict:
         .where(ArticleAccessory.article_id == a.id)
         .order_by(ArticleAccessory.id)
     ).all()
-    filament = f"{a.filament_source}:{a.filament_ref or ''}" if a.filament_source else ""
+    fil_rows = [
+        (f"{r.filament_source}:{r.filament_ref or ''}" if r.filament_source else "", plain(r.grams))
+        for r in filament_rows(db, a)
+    ]
+    filament = fil_rows[0][0]
     return {
+        "fil_rows": fil_rows,
         "kind": a.kind, "name": a.name, "unit": a.unit,
-        "fixed_price": plain(a.fixed_price), "grams": plain(a.grams),
+        "fixed_price": plain(a.fixed_price), "grams": fil_rows[0][1],
         "print_minutes": "" if a.print_minutes is None else str(a.print_minutes),
         "labor_minutes": "" if a.labor_minutes is None else str(a.labor_minutes),
         "pieces_per_plate": "" if a.pieces_per_plate is None else str(a.pieces_per_plate),
@@ -227,18 +256,32 @@ def _raw_from_article(db: Session, a: Article) -> dict:
     }  # fmt: skip
 
 
+def filament_view(
+    db: Session, raw: dict, article: Article | None, client: BambuddyClient | None
+) -> tuple[list[dict], str | None]:
+    """Rows for partials/filament_rows.html (each with its own option list) and the sync note."""
+    filaments, note = list_filaments(db, client)
+    stored = filament_rows(db, article) if article is not None else []
+    notes = raw.get("fil_notes") or []
+    rows = [
+        {"sel": sel, "grams": g, "note": notes[i] if i < len(notes) else "",
+         "options": with_stored_filament(filaments, sel, stored)}
+        for i, (sel, g) in enumerate(raw["fil_rows"])
+    ]  # fmt: skip
+    return rows, note
+
+
 def _form_page(
     request, user, db, raw, errors, article, client, status_code=200, calc=None
 ) -> Response:
-    filaments, note = list_filaments(db, client)
-    filaments = with_stored_filament(filaments, raw["filament"], article)
+    fil_rows, note = filament_view(db, raw, article, client)
     accessories = db.scalars(select(Accessory).order_by(func.lower(Accessory.name))).all()
     rows = list(raw["bom"])
-    values = {k: v for k, v in raw.items() if k not in ("bom", "rounding_enabled")}
+    values = {k: v for k, v in raw.items() if isinstance(v, str)}
     return render(
         request, "pages/articles_form.html", status_code,
-        user=user, values=values, errors=errors, article=article, filaments=filaments,
-        filament_note=note, selected_filament=raw["filament"], accessories=accessories, bom_rows=rows,
+        user=user, values=values, errors=errors, article=article, fil_rows=fil_rows,
+        filament_note=note, accessories=accessories, bom_rows=rows,
         rounding_enabled=raw["rounding_enabled"], units=UNITS,
         calc=calc if calc is not None else _calc_context(db, raw, article, client),
         format_eur=format_eur, format_decimal=format_decimal,
@@ -246,24 +289,23 @@ def _form_page(
 
 
 def with_stored_filament(
-    options: list[FilamentOption], selected: str, article: Article | None
+    options: list[FilamentOption], selected: str, stored: list
 ) -> list[FilamentOption]:
-    """Keep an article's stored filament selectable when it is no sort option (v1 reference,
-    vanished sort): it shows the stored name and fallback price."""
-    if (
-        not selected
-        or article is None
-        or article.filament_price_per_kg is None
-        or selected != f"{article.filament_source}:{article.filament_ref or ''}"
-        or any(o.value == selected and o.selectable for o in options)
-    ):
+    """Keep a stored filament selectable when it is no sort option (v1 reference, vanished
+    sort): it shows the stored name and fallback price."""
+    row = next((
+        r for r in stored
+        if r.filament_price_per_kg is not None
+        and selected == f"{r.filament_source}:{r.filament_ref or ''}"
+    ), None)  # fmt: skip
+    if not selected or row is None or any(o.value == selected and o.selectable for o in options):
         return options
     source, _, ref = selected.partition(":")
-    stored = FilamentOption(
-        source=source, ref=ref, name=f"{article.filament_name or 'Filament'} (gespeichert)",
-        price_per_kg=article.filament_price_per_kg, group="Gespeichert",
+    kept = FilamentOption(
+        source=source, ref=ref, name=f"{row.filament_name or 'Filament'} (gespeichert)",
+        price_per_kg=row.filament_price_per_kg, group="Gespeichert",
     )  # fmt: skip
-    return [stored, *[o for o in options if o.value != selected]]
+    return [kept, *[o for o in options if o.value != selected]]
 
 
 def _apply(article: Article, parsed: dict) -> None:
@@ -285,6 +327,17 @@ def _apply(article: Article, parsed: dict) -> None:
         for col in print_cols:
             setattr(article, col, parsed[col])
         article.rounding_enabled = parsed["rounding_enabled"]
+
+
+def _save_filaments(db: Session, article: Article, parsed: dict) -> None:
+    db.execute(delete(ArticleFilament).where(ArticleFilament.article_id == article.id))
+    if parsed["kind"] == "print":
+        for row in parsed["filaments"]:
+            db.add(ArticleFilament(
+                article_id=article.id, position=row.position, grams=row.grams,
+                filament_source=row.filament_source, filament_ref=row.filament_ref,
+                filament_name=row.filament_name, filament_price_per_kg=row.filament_price_per_kg,
+            ))  # fmt: skip
 
 
 def _save_bom(db: Session, article: Article, parsed: dict) -> None:
@@ -331,7 +384,8 @@ def article_new(
     client: BambuddyClient | None = Depends(get_bambuddy_client),
 ) -> Response:
     raw = {k: "" for k in STR_FIELDS}
-    raw.update(kind="print", unit="Stück", pieces_per_plate="1", rounding_enabled=True, bom=[])
+    raw.update(kind="print", unit="Stück", pieces_per_plate="1", rounding_enabled=True, bom=[],
+               fil_rows=[("", "")])
     return _form_page(
         request, user, db, raw, {}, None, client,
         calc={"info": "Werte eingeben, dann erscheint die Kalkulation."},
@@ -346,6 +400,19 @@ def bom_row(
     return render(
         request, "partials/bom_row.html", user=user, accessories=accessories,
         acc_id="", qty="1", format_eur=format_eur,
+    )  # fmt: skip
+
+
+@router.get("/artikel/filament/zeile")
+def filament_row(
+    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db),
+    client: BambuddyClient | None = Depends(get_bambuddy_client),
+) -> Response:
+    """One more (empty) filament row for the multi-color block."""
+    options, _ = list_filaments(db, client)
+    return render(
+        request, "partials/filament_row.html", user=user, row={"sel": "", "grams": "",
+        "options": options, "note": ""}, errors={}, format_eur=format_eur, row_index=1,
     )  # fmt: skip
 
 
@@ -380,6 +447,7 @@ def article_create(
     db.add(article)
     db.flush()
     _save_bom(db, article, parsed)
+    _save_filaments(db, article, parsed)
     db.commit()
     return RedirectResponse("/artikel", status_code=303)
 
@@ -411,6 +479,7 @@ def article_update(
         return _form_page(request, user, db, raw, errors, article, client, 422)
     _apply(article, parsed)
     _save_bom(db, article, parsed)
+    _save_filaments(db, article, parsed)
     db.commit()
     return RedirectResponse("/artikel", status_code=303)
 

@@ -1,0 +1,13 @@
+{#- One filament row (sort + grams). Needs row {sel, grams, options, note}, errors, format_eur;
+    `row_index` is unset for the first row (it carries errors and hints) and truthy for added ones. -#}
+{% with filaments=row.options, selected_filament=row.sel %}
+<div class="fil-row">
+  <label class="field fil-grams"><span class="field-label">Gewicht (g)</span>
+    <input type="text" name="grams" inputmode="decimal" autocomplete="off" value="{{ row.grams }}"{% if errors.get("grams") and not row_index %} aria-invalid="true"{% endif %}>
+  </label>
+  <div class="fil-sort">{% include "partials/filament_select.html" %}</div>
+  <button type="button" class="secondary fil-remove" aria-label="Filament-Zeile entfernen"
+          onclick="var p=this.closest('[hx-post]'),b=this.closest('.fil-block');if(b.querySelectorAll('.fil-row').length>1){this.closest('.fil-row').remove();if(p)htmx.trigger(p,'change');}">Entfernen</button>
+  {% if row.note %}<p class="hint fil-note" role="status">{{ row.note }}</p>{% endif %}
+</div>
+{% endwith %}

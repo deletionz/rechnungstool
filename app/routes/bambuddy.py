@@ -15,6 +15,7 @@ so leaving the flow halfway never leaves an empty draft behind.
 
 import logging
 import os
+from dataclasses import replace
 import textwrap
 from pathlib import Path
 from typing import Annotated
@@ -32,6 +33,7 @@ from app.bambuddy import (
     IMAGE_TYPES,
     ArchiveItem,
     BambuddyClient,
+    FilamentRequirement,
     BambuddyError,
     archive_minutes,
     get_bambuddy_client,
@@ -39,11 +41,13 @@ from app.bambuddy import (
 )
 from app.clock import local_now
 from app.db import get_db
-from app.filaments import FilamentOption, list_filaments, match_filament
+from app.filaments import filament_rows, list_filaments, match_filament
 from app.invoices import add_line_from_article, create_draft, new_draft
-from app.models import Article, Invoice, User
+from app.models import Article, ArticleFilament, Invoice, User
 from app.numbers import UNITS, format_decimal, format_eur, parse_int, plain
-from app.routes.articles import STR_FIELDS, _apply, _parse, _save_bom, article_form
+from app.routes.articles import (
+    STR_FIELDS, _apply, _parse, _save_bom, _save_filaments, article_form, filament_view,
+)
 from app.routes.invoices import Id, _get_draft
 from app.templating import render
 
@@ -343,15 +347,38 @@ def add_archive_to_invoice(
 
 
 def _raw_from_archive(db: Session, client: BambuddyClient | None, archive: ArchiveItem) -> dict:
-    """Prefilled values of the "new product" form (article form field names)."""
+    """Prefilled values of the "new product" form (article form field names).
+
+    One filament row per filament of the 3MF (`filament-requirements`), else one row from the
+    archive's own fields. A sort is preselected only when exactly one stock sort fits.
+    """
     options, _ = list_filaments(db, client)
     minutes = archive_minutes(archive)
+    requirements = client.get_filament_requirements(archive.id) if client else []
+    if not requirements:
+        requirements = [FilamentRequirement(
+            type=archive.filament_type or "", color=archive.filament_color or "",
+            grams=archive.grams,
+        )]  # fmt: skip
+    elif len(requirements) == 1 and archive.grams is not None:
+        requirements = [replace(requirements[0], grams=archive.grams)]  # exact total
+    rows, notes = [], []
+    for req in requirements:
+        found = match_filament(options, req.type, req.color, req.brand)
+        rows.append((found.value if found else "", plain(req.grams)))
+        if found:
+            notes.append(f"aus Bambuddy erkannt: {found.name}")
+        else:
+            seen = ", ".join(p for p in (req.brand, req.type, req.color) if p)
+            notes.append(
+                f"nicht eindeutig erkannt: {seen} – bitte wählen" if seen
+                else "keine Filamentdaten im Archiv – bitte wählen"
+            )
     raw = {k: "" for k in STR_FIELDS}
     raw.update(
-        kind="print", unit="Stück", name=archive.name, grams=plain(archive.grams),
+        kind="print", unit="Stück", name=archive.name, grams=rows[0][1], filament=rows[0][0],
         print_minutes="" if minutes is None else str(minutes), labor_minutes="0",
-        filament=_default_selection(options, archive.filament_type, archive.filament_color),
-        rounding_enabled=True,
+        fil_rows=rows, fil_notes=notes, rounding_enabled=True,
     )  # fmt: skip
     return raw
 
@@ -370,7 +397,7 @@ def _import_page(
     quantity: str = "1",
     status_code: int = 200,
 ) -> Response:
-    filaments, note = list_filaments(db, client)
+    fil_rows, note = filament_view(db, raw, None, client)
     articles = db.scalars(
         select(Article).where(Article.kind == "print").order_by(func.lower(Article.name))
     ).all()
@@ -379,20 +406,12 @@ def _import_page(
         has_hash=bool(archive.content_hash), invoice=invoice,
         invoice_ref=_ref(invoice), nav_active=_nav(invoice),
         values={k: v for k, v in raw.items() if isinstance(v, str)}, errors=errors or {},
-        filaments=filaments, filament_note=note, selected_filament=raw["filament"],
+        fil_rows=fil_rows, filament_note=note,
         rounding_enabled=raw.get("rounding_enabled", True), articles=articles,
         assign_error=assign_error, units=UNITS, quantity=quantity,
         calc={"info": "Stück pro Platte eintragen, dann erscheint die Kalkulation."},
         format_eur=format_eur, format_decimal=format_decimal,
     )  # fmt: skip
-
-
-def _default_selection(
-    options: list[FilamentOption], filament_type: str | None, color: str | None
-) -> str:
-    """"sort:<key>" of the matching sort (see `match_filament`), else empty (user chooses)."""
-    match = match_filament(options, filament_type, color)
-    return match.value if match is not None else ""
 
 
 @router.get("/bambuddy/import/{archive_id}")
@@ -448,6 +467,7 @@ def import_new(
     db.add(article)
     db.flush()
     _save_bom(db, article, parsed)
+    _save_filaments(db, article, parsed)
     db.commit()
     if invoice is not None:
         invoice = _add_line(request, db, invoice, article, qty)

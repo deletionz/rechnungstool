@@ -30,11 +30,10 @@
     <div id="print-part" {% if values.kind == "fixed" %}hidden{% endif %}
          hx-post="/artikel/calc" hx-trigger="input changed delay:300ms, change delay:300ms"
          hx-include="closest form" hx-target="#calc-result" hx-swap="outerHTML">
-      {{ field("grams", "Gewicht je Platte", inputmode="decimal", suffix="g") }}
       {{ field("print_minutes", "Druckzeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("labor_minutes", "Arbeitszeit je Platte", inputmode="numeric", suffix="Minuten") }}
       {{ field("pieces_per_plate", "Stück pro Platte", inputmode="numeric") }}
-      {% include "partials/filament_select.html" %}
+      {% include "partials/filament_rows.html" %}
 
       <fieldset>
         <legend>Zubehör je Stück</legend>
@@ -70,10 +69,16 @@
 <script>
   (function () {
     var kind = document.getElementById("kind");
-    kind.addEventListener("change", function () {
-      document.getElementById("fixed-part").hidden = kind.value !== "fixed";
-      document.getElementById("print-part").hidden = kind.value === "fixed";
-    });
+    function sync() {
+      var fixed = kind.value === "fixed";
+      document.getElementById("fixed-part").hidden = !fixed;
+      var print = document.getElementById("print-part");
+      print.hidden = fixed;
+      // hidden "required" fields would block the submit of a fixed-price article
+      print.querySelectorAll("select[required]").forEach(function (el) { el.disabled = fixed; });
+    }
+    kind.addEventListener("change", sync);
+    sync();
   })();
 </script>
 {% endblock %}
